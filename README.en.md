@@ -22,9 +22,11 @@ Persian RTL dashboard for multi-server PasarGuard subscription and reseller mana
 
 Use any compatible PHP host. For cPanel or DirectAdmin the web root is typically `public_html`. For Plesk check the domain’s document root. **InfinityFree** is a free option to evaluate with `htdocs`. Verify extensions, file locking, access restrictions and API connectivity on your account first. Local checks covered PHP 8.3, the redirect, SQLite initialization and owner login. Live hosting, PasarGuard and Telegram integrations require separate verification.
 
-## Support
+## Support and ideas
 
-[Report an issue](https://github.com/Aboli0084/LinkDesk/issues) with your PHP version and the steps to reproduce it. Keep credentials, subscription URLs and database files private. If you use LinkDesk, you can support the project with a star.
+[Report a bug](https://github.com/Aboli0084/LinkDesk/issues/new?template=bug.md) with your PHP version and the steps to reproduce it. Keep credentials, subscription URLs and database files private. If you use LinkDesk, you can support the project with a star.
+
+[Suggest an improvement](https://github.com/Aboli0084/LinkDesk/issues/new?template=idea.md) or [email your idea](mailto:abolfazleking00@gmail.com?subject=LinkDesk%20idea). Tell us what you are trying to do and how the change would help. We review proposals and prioritize the most useful ideas for development.
 
 Third-party notices are included for [Vazirmatn](rpanel/assets/vazirmatn-OFL.txt) and [QRCode.js](rpanel/assets/qrcode-LICENSE.txt).
 
