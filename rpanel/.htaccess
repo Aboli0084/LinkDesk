@@ -1,0 +1,8 @@
+Options -Indexes
+<FilesMatch "^(config\.sample\.php|config\.php|ui\.php|sub\.php|support\.php|business\.php|business-actions\.php|policy\.php|policy-actions\.php)$">
+  Require all denied
+</FilesMatch>
+<FilesMatch "\.(sqlite|sqlite3|db|sql|env|json|log|lock)$">
+  Require all denied
+</FilesMatch>
+DirectoryIndex index.php

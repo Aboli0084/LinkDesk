@@ -1,0 +1,7 @@
+/rpanel/config.php
+/rpanel/data/*
+!/rpanel/data/.htaccess
+!/rpanel/data/index.html
+*.sqlite*
+*.zip
+.env*
