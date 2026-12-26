@@ -1,8 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#0b1830"/>
-  <g fill="none" stroke-width="52" stroke-linecap="round">
-    <path d="M142 136V298Q142 368 212 368H270" stroke="#45ebc4"/>
-    <path d="M234 136H256A114 114 0 0 1 256 364H234V226" stroke="#7fa9ff"/>
-    <path d="M206 368H249" stroke="#45ebc4"/>
-  </g>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1329"/>
+      <stop offset="100%" stop-color="#070b14"/>
+    </linearGradient>
+    <linearGradient id="ac" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#00f2fe"/>
+      <stop offset="100%" stop-color="#6366f1"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect x="24" y="24" width="464" height="464" rx="92" fill="none" stroke="url(#ac)" stroke-opacity="0.35" stroke-width="8"/>
+  <path d="M256 106 L388 164 V262 C388 342 332 404 256 426 C180 404 124 342 124 262 V164 Z" fill="url(#ac)" fill-opacity="0.16" stroke="url(#ac)" stroke-width="20" stroke-linejoin="round"/>
+  <path d="M268 182 L208 268 H254 L244 334 L304 248 H258 Z" fill="url(#ac)"/>
 </svg>

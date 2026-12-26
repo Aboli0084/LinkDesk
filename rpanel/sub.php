@@ -46,9 +46,9 @@ if ($SUB) {
 <meta name="theme-color" content="#070b14">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="manifest" href="manifest.webmanifest?v=21">
-<link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png?v=21">
-<link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png?v=21">
+<link rel="manifest" href="manifest.webmanifest?v=22">
+<link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png?v=22">
+<link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png?v=22">
 <title><?= $h($bname) ?><?= $SUB ? ' · ' . $h($SUB['username']) : '' ?></title>
 <style>
 @font-face{font-family:Vazirmatn;src:url(assets/vazirmatn.woff2) format("woff2");font-weight:100 900;font-display:swap}
