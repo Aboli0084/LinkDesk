@@ -2,50 +2,88 @@
 
 # LinkDesk
 
-**مدیریت اشتراک‌ها و همکاران چند سرور PasarGuard در یک پنل فارسی**
+**پنل فارسی مدیریت اشتراک‌ها و همکاران چند سرور PasarGuard**
 
-Manage subscriptions, reseller pricing and server capacity from one Persian RTL dashboard.
+[![دانلود مستقیم لینک‌دسک](https://img.shields.io/badge/LinkDesk.zip-Download-087f5b?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Aboli0084/LinkDesk/releases/latest/download/LinkDesk.zip)
 
-[![Download LinkDesk.zip](https://img.shields.io/badge/Download-LinkDesk.zip-087f5b?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Aboli0084/LinkDesk/releases/latest/download/LinkDesk.zip)
+[دانلود مستقیم فایل ZIP](https://github.com/Aboli0084/LinkDesk/releases/latest/download/LinkDesk.zip) · [راهنمای انگلیسی](README.en.md) · [نسخه‌های منتشرشده](https://github.com/Aboli0084/LinkDesk/releases)
 
-[دانلود مستقیم ZIP](https://github.com/Aboli0084/LinkDesk/releases/latest/download/LinkDesk.zip) · [راهنمای نصب فارسی](README.fa.md) · [English installation](#installation) · [Release notes](https://github.com/Aboli0084/LinkDesk/releases/latest)
+[![داشبورد مدیریت دو سرور با داده‌های نمونه](dashboard.png)](dashboard.png)
 
-PHP 8.1+ · SQLite · HTTPS · PWA
+<sub>داشبورد مدیر با داده‌های نمونه · برای بزرگ‌نمایی روی تصویر بزنید.</sub>
 
-[![LinkDesk owner dashboard showing subscription status and two servers](dashboard.png)](dashboard.png)
-
-<sub>پیش‌نمایش داشبورد با داده‌های نمونه · Dashboard with sample data</sub>
+[مدیریت روزانه](#مدیریت-روزانه) · [انتخاب هاست](#انتخاب-هاست) · [نصب و اولین ورود](#نصب-و-اولین-ورود) · [پشتیبانی](#پشتیبانی)
 
 </div>
 
-## مدیریت روزانه با لینک‌دسک
+## مدیریت روزانه
 
-- **سرورها** — وضعیت همهٔ سرورها را یک‌جا ببینید یا یک سرور را برای بررسی مصرف و کاربران آنلاین انتخاب کنید.
-- **همکاران** — برای هر همکار، گروه‌های مجاز و قیمت هر گیگ را به تفکیک سرور تنظیم کنید.
-- **اشتراک‌ها** — اکانت‌های نزدیک به پایان حجم یا انقضا را پیدا کنید و صفحهٔ اشتراک مشتری را با لینک و کد QR در اختیارش بگذارید.
+اگر روی چند سرور اشتراک می‌فروشید، از بالای صفحه گزینهٔ «همه» را انتخاب کنید تا وضعیت سرورها، مصرف کل و مانده‌حساب همکاران را کنار هم ببینید. برای بررسی یک سرور، روی نامش بزنید.
 
-[مراحل نصب و اتصال به PasarGuard](README.fa.md) · [گزارش مشکل](https://github.com/Aboli0084/LinkDesk/issues)
+| کار روزانه | مسیر و نتیجه |
+| --- | --- |
+| پیگیری تمدیدها | در داشبورد روی «انقضا تا ۳ روز» بزنید تا فقط اکانت‌های نزدیک به پایان اعتبار را ببینید. |
+| بررسی مصرف | با انتخاب «نزدیک اتمام حجم» مشتریانی را پیدا کنید که به زودی به حجم بیشتر نیاز دارند. |
+| قیمت‌گذاری همکار | در بخش همکاران، گروه‌های مجاز و قیمت هر گیگ را برای هر سرور جدا تعیین کنید. سهمیهٔ تست روزانه را هم همان‌جا تنظیم کنید. |
+| حسابرسی فروش | از جدول عملکرد همکاران، پروندهٔ هر همکار را باز کنید و فروش، تمدید و مانده‌حساب او را بررسی کنید. |
+| کنترل موجودی | حجم خریداری‌شده را ثبت کنید و برای کاهش موجودی، آستانهٔ هشدار تعیین کنید. |
+| تحویل اشتراک | لینک اختصاصی را برای مشتری بفرستید تا روی گوشی به لینک اشتراک، کد QR و گزینهٔ تمدید دسترسی داشته باشد. |
 
-## What you can do
+> **نمونهٔ کار**
+>
+> اگر همکارتان روی سرور تهران و فرانکفورت فروش دارد، برای هر سرور تعرفهٔ جدا تعریف کنید. بعد در داشبورد بازهٔ ۷ روزه را انتخاب کنید و از «پرونده» فروش و تمدیدهای همان همکار را ببینید.
 
-- **Monitor servers** — Switch between an overview of all servers and individual usage and online-user counts.
-- **Manage resellers** — Set access groups and per-GB prices for each reseller on each server.
-- **Track subscriptions** — Find accounts nearing expiry or their data cap. Share a mobile subscription page with a QR code.
+## انتخاب هاست
 
-## Installation
+هر هاست PHP با نسخهٔ ۸.۱ یا بالاتر، افزونه‌های PDO SQLite، cURL، mbstring و OpenSSL، نشست فعال و امکان نوشتن و قفل فایل مناسب است. هاست باید بتواند از طریق HTTPS به API سرورهای شما وصل شود. دیتابیس SQLite خودکار ساخته می‌شود و نیازی به ساخت MySQL یا نصب Node.js ندارید.
 
-1. Check for PHP 8.1+ with PDO SQLite, cURL, mbstring, OpenSSL and sessions. Use HTTPS and a writable directory with working file locks. The host must allow outbound HTTPS to your PasarGuard API.
-2. Extract the ZIP locally. Copy `rpanel/config.sample.php` to `rpanel/config.php`. Set the first server’s base URL and API administrator credentials in `panels.p1`. Set `owner_user` and a unique `owner_password` of at least 12 characters, or use `owner_password_hash` with PHP's password_hash. Keep the configuration private.
-3. Set `data_dir` to an absolute, writable path outside the web root where possible. If using the bundled directory, enforce a complete HTTP deny rule for `rpanel/data/`, including backups and token caches. On Nginx use `location ^~ /rpanel/data/ { deny all; }` and adapt the prefix for subdirectories. Block direct requests to internal PHP files as in `rpanel/.htaccess`.
-4. Upload `index.php` and the complete `rpanel/` directory, including hidden files. Open your site root to reach `/rpanel/`. For a subdirectory, open that directory's URL. SQLite is initialized automatically. Check that `/rpanel/data/index.html` returns 403 or 404 and sign in as the owner.
-5. In settings, add a server and test its connection before saving. To install the app, use the browser’s install option or Add to Home Screen where supported.
+- در cPanel و DirectAdmin معمولاً مسیر سایت `public_html` است. در Plesk مسیر دامنه را در تنظیمات هاست ببینید.
+- برای شروع رایگان می‌توانید **InfinityFree** را با پوشهٔ `htdocs` بررسی کنید. قبل از استفاده، فعال بودن افزونه‌ها، قفل فایل، دسترسی خروجی به API و حفاظت پوشهٔ داده را روی حساب خودتان بررسی کنید.
 
-## Hosting
+## نصب و اولین ورود
 
-Use any compatible PHP host. For cPanel or DirectAdmin the web root is typically `public_html`. For Plesk check the domain’s document root. **InfinityFree** is a free option to evaluate with `htdocs`. Verify extensions, file locking, access restrictions and API connectivity on your account first. Local checks covered PHP 8.3, the redirect, SQLite initialization and owner login. Live hosting, PasarGuard and Telegram integrations require separate verification.
+۱. فایل ZIP را روی کامپیوتر استخراج کنید. در ویندوز روی فایل راست‌کلیک کنید و **Extract All** را بزنید. در گوشی از گزینهٔ استخراج فایل‌منیجر استفاده کنید. از `rpanel/config.sample.php` یک کپی با نام `rpanel/config.php` بسازید.
 
-## Support
+۲. در بخش `panels` و زیرمجموعهٔ `p1` نام سرور، آدرس اصلی HTTPS و نام کاربری و رمز مدیر دارای دسترسی API در PasarGuard را وارد کنید. برای ورود به لینک‌دسک، `owner_user` و یک رمز مستقل حداقل ۱۲ کاراکتری در `owner_password` تعیین کنید. در صورت استفاده از هش PHP آن را در `owner_password_hash` بگذارید و فیلد رمز ساده را خالی بگذارید.
 
-[Report an issue](https://github.com/Aboli0084/LinkDesk/issues) with your PHP version and the steps to reproduce it. Keep credentials, subscription URLs and database files private. If you use LinkDesk, you can support the project with a star.
+۳. بهتر است `data_dir` را به یک پوشهٔ قابل نوشتن خارج از ریشهٔ وب تغییر دهید. اگر از مسیر پیش‌فرض استفاده می‌کنید، دسترسی وب به کل `rpanel/data/` را ببندید. در Apache فایل‌های مخفی `.htaccess` را هم منتقل کنید. در Nginx مسیر داده را با قانون زیر ببندید. اگر پنل در زیرپوشه است، مسیر را متناسب با آن تغییر دهید.
 
-Third-party notices are included for [Vazirmatn](rpanel/assets/vazirmatn-OFL.txt) and [QRCode.js](rpanel/assets/qrcode-LICENSE.txt).
+```nginx
+location ^~ /rpanel/data/ { deny all; }
+```
+
+در هر دو حالت، دسترسی مستقیم به فایل‌های داخلی PHP را طبق قوانین فایل `rpanel/.htaccess` محدود کنید. قبل از ورود، آدرس `/rpanel/data/index.html` باید خطای ۴۰۳ یا ۴۰۴ بدهد.
+
+۴. فایل `index.php` و پوشهٔ کامل `rpanel` را آپلود کنید. دامنه را با HTTPS باز کنید. اگر در زیرپوشه نصب کرده‌اید، همان زیرپوشه را باز کنید. صفحه به `rpanel/` می‌رود. با اطلاعات مدیر لینک‌دسک وارد شوید.
+
+۵. در تنظیمات، برای افزودن سرور بعدی آدرس و اطلاعات ورود را وارد کنید، «تست اتصال» را بزنید و پس از موفقیت ذخیره کنید. از بخش همکاران، دسترسی و قیمت هر سرور را تعیین کنید.
+
+## استفاده روی گوشی و رایانه
+
+در مرورگر پشتیبانی‌شده روی HTTPS از گزینهٔ نصب برنامه یا افزودن به صفحهٔ اصلی استفاده کنید. برای گزارش تلگرام، `telegram_bot_token` و `telegram_chat_id` را در فایل تنظیمات خصوصی وارد کنید.
+
+## پشتیبانی
+
+برای راهنمایی نصب یا گزارش خطا، به **[abolfazleking00@gmail.com](mailto:abolfazleking00@gmail.com)** ایمیل بزنید یا [یک گزارش در گیت‌هاب ثبت کنید](https://github.com/Aboli0084/LinkDesk/issues/new).
+
+نسخهٔ پنل، نسخهٔ PHP، نوع هاست و مرحله‌ای را که خطا رخ داده بنویسید. پیش از ارسال تصویر، اطلاعات ورود، توکن‌ها، لینک اشتراک و اطلاعات مشتریان را بپوشانید.
+
+<details>
+<summary>پنل باز می‌شود ولی اتصال به سرور خطا دارد</summary>
+
+آدرس اصلی PasarGuard، دسترسی مدیر به API و امکان اتصال خروجی HTTPS از هاست را بررسی کنید. در «تنظیمات و سرورها» از «تست اتصال» استفاده کنید.
+
+</details>
+
+<details>
+<summary>دیتابیس ساخته نمی‌شود</summary>
+
+فعال بودن PDO SQLite و مجوز نوشتن در مسیر داده را بررسی کنید. اگر مسیر را تغییر داده‌اید، مطمئن شوید PHP به آن دسترسی دارد.
+
+</details>
+
+---
+
+اگر از لینک‌دسک استفاده می‌کنید، با دکمهٔ **Star** بالای صفحه از پروژه حمایت کنید.
+
+[مجوز فونت وزیرمتن](rpanel/assets/vazirmatn-OFL.txt) · [مجوز کتابخانهٔ کد QR](rpanel/assets/qrcode-LICENSE.txt)
