@@ -1,22 +1,36 @@
-# LinkDesk
-
-**Persian RTL dashboard for managing PasarGuard subscriptions, multiple servers and resellers on PHP hosting.**
-
 <div align="center">
 
-[![Download LinkDesk ZIP](https://img.shields.io/badge/Download-LinkDesk.zip-087f5b?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Aboli0084/LinkDesk/releases/latest/download/LinkDesk.zip)
+# LinkDesk
 
-**[دانلود مستقیم فایل ZIP](https://github.com/Aboli0084/LinkDesk/releases/latest/download/LinkDesk.zip)** · [راهنمای نصب فارسی](README.fa.md) · [English setup](#installation)
+**مدیریت اشتراک‌ها و همکاران چند سرور PasarGuard در یک پنل فارسی**
+
+Manage subscriptions, reseller pricing and server capacity from one Persian RTL dashboard.
+
+[![Download LinkDesk.zip](https://img.shields.io/badge/Download-LinkDesk.zip-087f5b?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Aboli0084/LinkDesk/releases/latest/download/LinkDesk.zip)
+
+[دانلود مستقیم ZIP](https://github.com/Aboli0084/LinkDesk/releases/latest/download/LinkDesk.zip) · [راهنمای نصب فارسی](README.fa.md) · [English installation](#installation) · [Release notes](https://github.com/Aboli0084/LinkDesk/releases/latest)
+
+PHP 8.1+ · SQLite · HTTPS · PWA
+
+[![LinkDesk owner dashboard showing subscription status and two servers](dashboard.png)](dashboard.png)
+
+<sub>پیش‌نمایش داشبورد با داده‌های نمونه · Dashboard with sample data</sub>
 
 </div>
 
-| Download | Extract | Configure | Open |
-| --- | --- | --- | --- |
-| [LinkDesk.zip](https://github.com/Aboli0084/LinkDesk/releases/latest/download/LinkDesk.zip) | Windows → Extract All | Copy `config.sample.php` to `config.php` in `rpanel/` | Upload `index.php` and `rpanel/`, then visit your domain |
+## مدیریت روزانه با لینک‌دسک
 
-> **نصب سریع** — فایل ZIP را دانلود و استخراج کنید. در پوشهٔ `rpanel` از `config.sample.php` یک کپی به نام `config.php` بسازید و اطلاعات سرور و رمز مدیر را وارد کنید. فایل `index.php` و پوشهٔ `rpanel` را روی هاست آپلود کنید و دامنه را باز کنید.
+- **سرورها** — وضعیت همهٔ سرورها را یک‌جا ببینید یا یک سرور را برای بررسی مصرف و کاربران آنلاین انتخاب کنید.
+- **همکاران** — برای هر همکار، گروه‌های مجاز و قیمت هر گیگ را به تفکیک سرور تنظیم کنید.
+- **اشتراک‌ها** — اکانت‌های نزدیک به پایان حجم یا انقضا را پیدا کنید و صفحهٔ اشتراک مشتری را با لینک و کد QR در اختیارش بگذارید.
 
-LinkDesk connects to existing PasarGuard servers. Set reseller access and per-server prices, track stock, and share mobile subscription pages with QR codes. Telegram notifications are optional. The dashboard uses SQLite and includes a Persian interface and PWA assets.
+[مراحل نصب و اتصال به PasarGuard](README.fa.md) · [گزارش مشکل](https://github.com/Aboli0084/LinkDesk/issues)
+
+## What you can do
+
+- **Monitor servers** — Switch between an overview of all servers and individual usage and online-user counts.
+- **Manage resellers** — Set access groups and per-GB prices for each reseller on each server.
+- **Track subscriptions** — Find accounts nearing expiry or their data cap. Share a mobile subscription page with a QR code.
 
 ## Installation
 
@@ -30,6 +44,8 @@ LinkDesk connects to existing PasarGuard servers. Set reseller access and per-se
 
 Use any compatible PHP host. For cPanel or DirectAdmin the web root is typically `public_html`. For Plesk check the domain’s document root. **InfinityFree** is a free option to evaluate with `htdocs`. Verify extensions, file locking, access restrictions and API connectivity on your account first. Local checks covered PHP 8.3, the redirect, SQLite initialization and owner login. Live hosting, PasarGuard and Telegram integrations require separate verification.
 
-For the Persian walkthrough see [README.fa.md](README.fa.md). If LinkDesk helps you, consider starring the repository. When [reporting an issue](https://github.com/Aboli0084/LinkDesk/issues), omit credentials, subscription URLs and database files.
+## Support
+
+[Report an issue](https://github.com/Aboli0084/LinkDesk/issues) with your PHP version and the steps to reproduce it. Keep credentials, subscription URLs and database files private. If you use LinkDesk, you can support the project with a star.
 
 Third-party notices are included for [Vazirmatn](rpanel/assets/vazirmatn-OFL.txt) and [QRCode.js](rpanel/assets/qrcode-LICENSE.txt).
