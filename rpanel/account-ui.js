@@ -5,16 +5,24 @@ const hashParams=()=>new URLSearchParams(location.hash.slice(1));
 const accountFromHash=()=>hashParams().get('account')||'';
 const panelFromHash=()=>hashParams().get('panel')||'';
 
-function showAccount(name,pid=''){
+const assignmentReasons={
+  unverified:'شناسهٔ قبلی ثبت نشده است.',
+  changed_id:'شناسهٔ حساب در سرور تغییر کرده است.',
+  missing_id:'سرور شناسهٔ حساب را برنگرداند.'
+};
+const needsReview=u=>Object.hasOwn(assignmentReasons,u.assignment_status);
+
+function showAccount(name,pid='',review=false){
   ACCOUNT_NAME=name;
   ACCOUNT_PANEL=pid||(ACTIVE_PANEL!=='all'?ACTIVE_PANEL:DEFAULT_PANEL);
-  ACCOUNT_SECTION='overview';
+  ACCOUNT_SECTION=review?'actions':'overview';
   const qs=new URLSearchParams();
   if(ACCOUNT_PANEL)qs.set('panel',ACCOUNT_PANEL);
   qs.set('account',name);
   const hash=qs.toString();
   if(location.hash.slice(1)!==hash)history.pushState(null,'','#'+hash);
   PAGE='account';render();
+  window.scrollTo(0,0);
 }
 function clearAccountHash(){
   if(accountFromHash())history.replaceState(null,'',location.pathname+location.search);
@@ -46,7 +54,7 @@ async function vUsers(force=false){
   view.innerHTML=`${renderWarnings(result.panel_warnings)}
    ${result.identity_warnings?'<p class="card">شناسهٔ '+fn(result.identity_warnings)+' حساب نیاز به بررسی مدیر دارد. از مدیر بخواهید تخصیص حساب را دوباره تأیید کند.</p>':''}
    <section class="card account-controls">
-   <div class="account-search"><label for="q">جستجوی اکانت</label><div>${ic('srch')}<input id="q" placeholder="نام کاربری، اسم مشتری، شماره تماس یا همکار…" value="${esc(QS)}"></div></div>
+   <div class="account-search"><label for="q">جستجوی اکانت</label><div>${ic('srch')}<input id="q" aria-label="جستجوی اکانت" placeholder="نام کاربری، مشتری، شماره یا همکار" value="${esc(QS)}"></div></div>
    ${owner?`<div><label for="resFilter">همکار</label><select id="resFilter"><option value="">همه همکاران</option>${[...new Set(USERS.map(u=>u.owner).filter(Boolean))].sort().map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('')}</select></div>`:''}
    <div><label for="so">مرتب‌سازی</label><select id="so">${SORTS.map(([key,label])=>`<option value="${key}" ${SORT===key?'selected':''}>${label}</option>`).join('')}</select></div>
    <div class="account-view-tools"><div class="workspace-tabs" aria-label="نوع نمایش"><button type="button" data-layout="cards">کارت‌ها</button><button type="button" data-layout="list">فهرست</button></div><button class="btn s" id="ex">${ic('dl')} CSV</button></div>
@@ -73,13 +81,29 @@ const remaining=u=>u.limit>0?gb(Math.max(0,u.limit-u.used)):'نامحدود';
 function drawUsers(){
   const owner=ME.role==='owner';
   const pool=RESELLER_FILTER?USERS.filter(u=>u.owner===RESELLER_FILTER):USERS;
-  $('#chips').innerHTML=CATS.filter(c=>!c[4]||owner).map(([key,label,test])=>
-    `<button type="button" class="chip" aria-pressed="${FILT===key}" data-c="${key}">${label}<b>${fn(pool.filter(test).length)}</b></button>`).join('');
+  const categories=CATS.filter(c=>!c[4]||owner);
+  const primary=['all','review','active','near','exp7'];
+  const expanded=$('#chips').querySelector('[aria-expanded="true"]')!==null||!primary.includes(FILT);
+  $('#chips').innerHTML=categories.sort((a,b)=>Number(primary.includes(b[0]))-Number(primary.includes(a[0]))).map(([key,label,test])=>
+    `<button type="button" class="chip" ${!expanded&&!primary.includes(key)?'hidden':''} aria-pressed="${FILT===key}" data-c="${key}">${label}<b>${fn(pool.filter(test).length)}</b></button>`).join('');
+  const more=document.createElement('button');
+  more.className='chip';
+  more.type='button';
+  more.textContent=expanded?'فیلترهای کمتر':'فیلترهای بیشتر';
+  more.setAttribute('aria-expanded',String(expanded));
+  more.onclick=()=>{
+    const expanded=more.getAttribute('aria-expanded')==='true';
+    more.setAttribute('aria-expanded',String(!expanded));
+    more.textContent=expanded?'فیلترهای بیشتر':'فیلترهای کمتر';
+    $('#chips').querySelectorAll('[data-c]').forEach(b=>b.hidden=expanded&&!primary.includes(b.dataset.c));
+  };
+  $('#chips').append(more);
   $('#chips').querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{FILT=b.dataset.c;ACCOUNT_PAGE=1;drawUsers()});
   document.querySelectorAll('[data-layout]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.layout===ACCOUNT_LAYOUT));
   const all=filtered(),total=Math.max(1,Math.ceil(all.length/24));
   ACCOUNT_PAGE=Math.min(ACCOUNT_PAGE,total);
   const rows=all.slice((ACCOUNT_PAGE-1)*24,ACCOUNT_PAGE*24),list=ACCOUNT_LAYOUT==='list';
+  $('#clearAccountFilters').hidden=FILT==='all'&&!QS&&!RESELLER_FILTER;
   $('#accountResult').textContent=fn(all.length)+' اشتراک';
   $('#pager').hidden=total===1;
   $('#pager').innerHTML=`<span>صفحه ${fn(ACCOUNT_PAGE)} از ${fn(total)}</span><div><button class="btn s" id="prevPage" ${ACCOUNT_PAGE===1?'disabled':''}>قبلی</button> <button class="btn s" id="nextPage" ${ACCOUNT_PAGE===total?'disabled':''}>بعدی</button></div>`;
@@ -100,11 +124,14 @@ function drawUsers(){
     return `<article class="card subscription-item">
     <div class="subscription-identity"><div class="subscription-mark" aria-hidden="true">${ic('users')}</div>
       <div><h2 dir="ltr">${esc(u.username)}</h2>
-        ${owner&&u.assignment_status&&u.assignment_status!=='verified'&&u.assignment_status!=='unassigned'?'<span class="badge disabled">تخصیص نیازمند بررسی</span>':''}
         <div class="subscription-meta-line">${panelBadge(u.panel_id,u.panel_name)}${u.is_trial?'<span class="badge on_hold">تست</span>':''}${u.customer_name||u.customer_phone?`<span class="tag">${esc(u.customer_name||'')}${u.customer_name&&u.customer_phone?' · ':''}<bdi dir="ltr">${esc(u.customer_phone||'')}</bdi></span>`:''}${u.note||owner?`<span class="sub">${esc(u.note||(owner?(u.owner||'بدون همکار'):''))}</span>`:''}</div>
       </div>
       <div class="subscription-status">${statusBadge(u)}</div>
     </div>
+    ${owner&&needsReview(u)?`<div class="assignment-alert">
+      <span>${assignmentReasons[u.assignment_status]} همکار فعلاً این حساب را نمی‌بیند.</span>
+      <button type="button" class="btn s" data-review="${idx}">بررسی تخصیص ${ic('left')}</button>
+    </div>`:''}
     <div class="subscription-usage"><div><span>مانده حجم</span><b dir="auto">${remaining(u)}</b></div>${ubar(u.used,u.limit)}<small>${gb(u.used)} مصرف‌شده${u.limit?' از '+gb(u.limit):''}</small></div>
     <div class="subscription-date"><span>انقضا</span><b>${jd(u.expire)}</b><small>${esc(dleft(u)||'بدون محدودیت زمانی')}</small></div>
     <div class="subscription-footer">${owner&&u.note?`<span class="sub">${esc(u.owner||'بدون همکار')}</span>`:'<span></span>'}
@@ -117,6 +144,10 @@ function drawUsers(){
       </div>
     </div>
     </article>`}).join('')||`<section class="card empty">${USERS.length?'اکانتی مطابق این فیلتر پیدا نشد.':'هنوز اکانتی در این نما وجود ندارد.'}</section>`;
+  outlet.querySelectorAll('[data-review]').forEach(b=>b.onclick=()=>{
+    const u=rows[+b.dataset.review];
+    showAccount(u.username,u.panel_id,true);
+  });
   outlet.querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>showAccount(b.dataset.e,b.dataset.p));
   outlet.querySelectorAll('[data-qr]').forEach(b=>b.onclick=()=>renewForm(rows[+b.dataset.qr]));
   outlet.querySelectorAll('[data-qv]').forEach(b=>b.onclick=()=>addVolumeForm(rows[+b.dataset.qv]));
@@ -160,7 +191,15 @@ async function vAccount(){
     <div class="account-profile-name"><div class="subscription-mark">${ic('users')}</div><div class="account-heading"><span class="sub">پرونده اشتراک</span><h2 dir="ltr">${esc(u.username)}</h2><p>${statusBadge(u)} ${panelBadge(d.panel_id,d.panel_name)} ${owner?`<span class="tag">${esc(u.owner||'بدون همکار')}</span>`:''}</p></div></div>
     <div class="account-profile-volume"><span>مانده حجم</span><b>${remaining(u)}</b>${ubar(u.used,u.limit)}<small>${gb(u.used)} مصرف‌شده${u.limit?' از '+gb(u.limit):''}</small></div>
     <div class="account-profile-date"><span>انقضا</span><b>${jd(u.expire)}</b><small>${esc(dleft(u))}</small></div>
-  </div><nav class="account-tabs" aria-label="بخش‌های اکانت">${tabs.map(([key,label,icon])=>`<button type="button" data-account-tab="${key}">${ic(icon)}${label}</button>`).join('')}</nav><section id="accountPane"></section>`;
+  </div>
+  ${owner&&needsReview(d)?`<section class="assignment-alert account-review">
+    <div><strong>بررسی تخصیص به ${esc(d.owner)}</strong>
+    <p>${assignmentReasons[d.assignment_status]} همکار فعلاً این حساب را نمی‌بیند.</p>
+    <p>شناسهٔ قبلی <b>${d.stored_id?fn(d.stored_id):'ثبت نشده'}</b> · شناسهٔ فعلی <b>${d.id?fn(d.id):'دریافت نشد'}</b></p>
+    <p>${d.id?'مالکیت حساب را در پنل مادر بررسی کنید و سپس تخصیص را تأیید کنید.':'اتصال سرور را بررسی و پرونده را دوباره باز کنید.'}</p></div>
+    ${d.id?'<button class="btn p" id="confirmAssignment">تأیید تخصیص</button>':''}
+  </section>`:''}
+  <nav class="account-tabs" aria-label="بخش‌های اکانت">${tabs.map(([key,label,icon])=>`<button type="button" data-account-tab="${key}">${ic(icon)}${label}</button>`).join('')}</nav><section id="accountPane"></section>`;
   const tabButtons=view.querySelectorAll('[data-account-tab]');
   const run=(action,body,message,question)=>guard(async e=>{
     if(question&&!confirm(question))return;
@@ -174,6 +213,13 @@ async function vAccount(){
       if(action==='user_delete')leaveAccount();else render();
     }finally{b.disabled=false}
   });
+  const confirmButton=$('#confirmAssignment',view);
+  if(confirmButton){
+    const message=d.assignment_permissions?.includes('accounts')?'تخصیص تأیید شد. حساب در فهرست همکار قابل مشاهده است.':'تخصیص تأیید شد. مجوز مشاهدهٔ همکار غیرفعال است.';
+    confirmButton.onclick=run('user_assign',()=>({
+      reseller_id:+d.reseller_id,remote_id:+d.id,confirm_identity:d.assignment_status==='changed_id'
+    }),message,'مالکیت '+d.username+' روی '+d.panel_name+' برای '+d.owner+' بررسی شده است؟');
+  }
   const selectTab=()=>{
     tabButtons.forEach(b=>b.setAttribute('aria-pressed',b.dataset.accountTab===ACCOUNT_SECTION));
     const el=$('#accountPane',view);
@@ -186,6 +232,7 @@ async function vAccount(){
   };
   tabButtons.forEach(b=>b.onclick=()=>{ACCOUNT_SECTION=b.dataset.accountTab;selectTab()});
   selectTab();
+  if(confirmButton&&ACCOUNT_SECTION==='actions')confirmButton.focus({preventScroll:true});
 }
 
 function accountOverview(el,u){

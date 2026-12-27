@@ -3105,3 +3105,90 @@ details.more summary { cursor: pointer; color: var(--mut); padding: 8px 0; font-
   :root { --bg: #fff; --card: #fff; --card2: #f4f4f4; --line: #ddd; --tx: #000; --mut: #555; }
   .card, .stat { break-inside: avoid; box-shadow: none !important; border: 1px solid #ddd !important; }
 }
+
+/* Account workspace */
+.account-controls {grid-template-columns: minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) auto}
+.account-chips {display:flex;flex-wrap:wrap;gap:7px;overflow:visible}
+.account-chips .chip {min-height:36px}
+.account-chips .chip[hidden] {display:none}
+.account-chips [data-c=review]:not([aria-pressed=true]) {color:var(--tx);border-color:#e8a43d80}
+.account-chips [data-c=review] b {color:#f3b44e}
+.results-line {flex-wrap:wrap;gap:6px}
+.results-line #accountResult {font-weight:700;color:var(--tx);margin-inline-end:auto}
+.subscription-cards {grid-template-columns:repeat(auto-fit,minmax(min(345px,100%),1fr))}
+.subscription-cards .subscription-item {grid-template-columns:minmax(0,1fr) auto;align-content:start}
+.subscription-item .subscription-identity h2 {text-align:right;overflow-wrap:anywhere}
+.subscription-identity>div {min-width:0}
+.subscription-item .subscription-footer {align-self:end}
+.subscription-item .quick-card-actions {display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.subscription-item .subscription-open {color:var(--ac)}
+.subscription-rows .subscription-item {grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,.8fr) minmax(0,1.55fr)}
+.subscription-rows .assignment-alert {grid-row:2}
+.assignment-alert {
+  grid-column:1/-1;
+  background:color-mix(in srgb,#e8a43d 9%,var(--card));
+  border:1px solid #e8a43d55;
+  border-inline-start:3px solid #e8a43d;
+  border-radius:12px;
+  padding:10px 12px;
+  display:flex;
+  align-items:center;
+  gap:10px;
+  justify-content:space-between;
+  font-size:13px;
+  line-height:1.75;
+  overflow-wrap:anywhere;
+}
+.assignment-alert .btn {flex:none;min-height:38px}
+.assignment-alert .btn.s {color:var(--tx);border-color:#e8a43d66}
+.account-review {margin:12px 0;padding:16px 20px}
+.account-review strong {font-size:16px}
+.account-review p {margin:4px 0}
+.account-review p:last-child {color:var(--mut)}
+.account-profile .account-heading h2 {overflow-wrap:anywhere}
+.account-tabs {flex-wrap:wrap;gap:6px}
+.account-tabs button {min-height:40px}
+@media(max-width:1050px){
+  .subscription-rows .subscription-item {grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}
+  .subscription-rows .subscription-footer {grid-column:1/-1}
+}
+@media(max-width:850px){
+  .account-controls {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .account-search,.account-view-tools {grid-column:1/-1}
+  .account-view-tools {justify-content:space-between}
+}
+@media(max-width:680px){
+  .subscription-cards .subscription-item,.subscription-rows .subscription-item {grid-template-columns:minmax(0,1fr) auto}
+  .subscription-item .subscription-identity,.subscription-item .subscription-footer {grid-column:1/-1}
+  .subscription-item .subscription-date {display:block;min-width:78px;border-inline-start:1px solid var(--line);padding-inline-start:9px}
+  .subscription-item .subscription-date b,.subscription-item .subscription-date small {display:block}
+  .subscription-item .quick-card-actions {width:100%}
+  .subscription-item .quick-card-actions .btn,.account-chips .chip,.account-review .btn {min-height:44px}
+  .account-chips {gap:6px}
+  .account-chips .chip {padding:5px 9px}
+  .assignment-alert {flex-direction:column;align-items:stretch}
+  .assignment-alert .btn {justify-content:center;min-height:44px}
+  .account-review {padding:13px}
+  .account-tabs {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .account-tabs button {white-space:normal;min-height:44px;justify-content:center}
+  .results-line .btn {font-size:12px}
+}
+
+@media(max-width:680px){
+  .account-profile {grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding:12px}
+  .account-profile-date {border-top:0;padding-top:0;border-inline-start:1px solid var(--line);padding-inline-start:10px}
+  .account-profile-volume small {font-size:11px}
+  .account-controls {padding:10px;gap:8px}
+  .account-controls .account-search label {display:none}
+  .account-controls .account-view-tools {grid-column:1/-1}
+  .account-controls .account-chips {margin-top:0}
+  .account-chips .chip {font-size:12px}
+  .account-review p {font-size:13px}
+  .account-review {gap:6px;padding:12px}
+  .account-review strong {font-size:15px}
+  #tact:has(#nu) {gap:6px}
+  #tact:has(#nu) .btn {padding-inline:9px;font-size:12px}
+  .results-line #clearAccountFilters {padding-inline:8px}
+}
+
+.results-line #clearAccountFilters[hidden]{display:none}

@@ -422,13 +422,14 @@ function sync_issues(?string $filterPanel = null): array {
         $pid = (string)($a['panel_id'] ?? default_panel_id());
         if (!empty($GLOBALS['PANEL_ERRORS'][$pid])) continue; // skip reporting missing if panel itself was unreachable
         $u = $remote[acct_key($pid, $a['username'])] ?? null;
+        $identity=$u?listed_account_status($a,$u):null;
         $kind=match(true) {
             !$u=>'missing',
-            listed_account_status($a,$u)!=='verified'=>'identity',
+            $identity!=='verified'=>'identity',
             abs(gb2b($a['gb'])-(int)($u['data_limit']??0))>1=>'volume',
             default=>null,
         };
-        if ($kind) $bad[]=$a+['panel_name'=>$pm[$pid]['name']??$pid,'remote_gb'=>$kind==='volume'?(int)$u['data_limit']/1073741824:null,'kind'=>$kind];
+        if ($kind) $bad[]=$a+['panel_name'=>$pm[$pid]['name']??$pid,'remote_gb'=>$kind==='volume'?(int)$u['data_limit']/1073741824:null,'kind'=>$kind,'assignment_status'=>$identity];
     }
     $jWhere = $fp !== 'all' ? ' AND panel_id=' . db()->quote($fp) : '';
     $jobs = db()->query("SELECT id,panel_id,username,ts,target_limit,target_expire,days,amount,state,reason FROM renew_jobs
