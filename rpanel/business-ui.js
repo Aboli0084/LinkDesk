@@ -136,8 +136,10 @@ async function updateStatement(panel,r,owner){
     if(!outlet.isConnected)return;
     const rows=data.rows;
     outlet.innerHTML=`<section class="card"><div class="panel-heading"><h3>صورتحساب همکار</h3><button class="btn s" id="statementCsv">${ic('dl')} CSV</button></div>
-    <div class="tw daily-table"><table><thead><tr><th>سند</th><th>تاریخ</th><th>عملیات</th><th>اکانت</th><th>حجم / مدت</th><th>اثر حساب</th><th>پیگیری</th></tr></thead>
-    <tbody>${rows.map(x=>`<tr><td>${x.src==='payment'?'دریافتی':'فروش'} #${fn(x.id)}</td><td>${jts(x.ts)}</td><td>${entryNames[x.type]||esc(x.type)}</td><td dir="ltr" style="text-align:right">${esc(x.username||'—')} ${x.panel_id?panelBadge(x.panel_id,x.panel_name):''}</td><td>${x.gb?gbn(x.gb):'—'} ${x.days?'· '+fn(x.days)+' روز':''}</td><td class="bal ${+x.amount>0?'neg':'pos'}">${money(x.amount)}</td><td>${esc(x.ref||'—')}</td></tr>`).join('')||'<tr><td colspan="7" class="empty">سندی ثبت نشده است.</td></tr>'}</tbody></table></div></section>
+    <div class="tw daily-table"><table><thead><tr><th>سند</th><th>تاریخ</th><th>عملیات</th><th>اکانت</th><th>حجم / مدت</th><th>تعرفه</th><th>اثر حساب</th><th>مانده قبل / بعد</th><th>پیگیری</th></tr></thead>
+    <tbody>${rows.map(x=>`<tr><td>${x.src==='payment'?'دریافتی':'فروش'} #${fn(x.id)}</td><td>${jts(x.ts)}</td><td>${entryNames[x.type]||esc(x.type)}</td><td dir="ltr" style="text-align:right">${esc(x.username||'—')} ${x.panel_id?panelBadge(x.panel_id,x.panel_name):''}</td><td>${x.gb?gbn(x.gb):'—'} ${x.days?'· '+fn(x.days)+' روز':''}</td><td>${x.unit_price==null?'—':money(x.unit_price)}</td><td class="bal ${+x.amount>0?'neg':'pos'}">${money(x.amount)}</td><td>${money(x.balance_before)} ← ${money(x.balance_after)}</td><td>${esc(x.ref||'—')}
+      ${x.dispute?`<p>${esc(x.dispute)}</p><p>${esc(x.reply||'در انتظار بررسی')}</p>`:''}
+      ${x.src==='sale'&&(!owner&&!x.dispute||owner&&x.dispute&&!x.reply)?`<button class="btn s" data-dispute="${x.id}">${owner?'پاسخ':'اعتراض'}</button>`:''}</td></tr>`).join('')||'<tr><td colspan="9" class="empty">سندی ثبت نشده است.</td></tr>'}</tbody></table></div></section>
     <section class="card"><h3>رسیدهای واریز</h3>
     ${!owner?renderPaymentCardBox():''}
     ${!owner&&data.can_submit?`<form id="submitReceipt"><div class="row"><div><label for="receiptAmount">مبلغ واریز (تومان)</label><input id="receiptAmount" class="ltr" type="number" min="1" required></div><div><label for="receiptRef">شماره پیگیری بانکی</label><input id="receiptRef" class="ltr" required maxlength="80"></div></div><label for="receiptNote">توضیح (اختیاری)</label><input id="receiptNote" maxlength="120"><label for="receiptImage">تصویر رسید (اختیاری، حداکثر ۱ مگابایت)</label><input type="file" id="receiptImage" accept="image/jpeg,image/png,image/webp"><div class="form-actions"><button class="btn p">ارسال برای بررسی</button></div></form>`:''}
@@ -146,6 +148,12 @@ async function updateStatement(panel,r,owner){
     hydrateTables(outlet);
     if($('#copyBankCard',outlet))$('#copyBankCard',outlet).onclick=()=>copy(PAYMENT_CARD.number);
     $('#statementCsv',outlet).onclick=()=>csv('reseller-statement.csv',[['date','document','type','panel','account','gb','days','balance_effect','reference','note'],...rows.map(x=>[new Date(x.ts*1000).toISOString(),x.src+'-'+x.id,x.type,x.panel_name||'',x.username,x.gb,x.days,x.amount,x.ref,x.note])]);
+    outlet.querySelectorAll('[data-dispute]').forEach(b=>b.onclick=guard(async()=>{
+      const note=prompt(owner?'پاسخ به اعتراض':'علت اعتراض به این سند');
+      if(!note?.trim())return;
+      await api('sale_dispute',{id:+b.dataset.dispute,reseller_id:r.id,note});
+      await updateStatement(panel,r,owner);
+    }));
     outlet.querySelectorAll('[data-receipt-image]').forEach(b=>b.onclick=()=>{
       openM(`<div class="panel-heading"><h3>تصویر رسید</h3><button class="btn s" onclick="closeM()" aria-label="بستن">${ic('x')}</button></div><div id="receiptPreview"></div>`);
       showReceiptImage(+b.dataset.receiptImage,$('#receiptPreview'));
@@ -250,6 +258,8 @@ async function vSync(){
   const volume=b=>b==null?'—':gb(b);
   const date=t=>t?jts(t):'—';
   view.innerHTML=`${renderWarnings(r.panel_warnings)}
+  ${r.reviews?.length?`<section class="card"><h3>عملیات نیازمند بررسی</h3>
+    ${r.reviews.map(x=>`<p>#${fn(x.id)} · ${jts(x.ts)} · ${esc(panelLabel(x.panel_id))} · <bdi>${esc(x.target)}</bdi> · ${esc(x.detail)}</p>`).join('')}</section>`:''}
   <section class="card"><h3>تمدیدهای نیازمند بررسی</h3><div class="tw"><table><thead><tr><th>اکانت</th>${PANELS.length>1?'<th>سرور</th>':''}<th>علت</th><th>حجم هدف / فعلی</th><th>انقضای هدف / فعلی</th><th>مصرف فعلی</th><th>عملیات</th></tr></thead><tbody>
   ${r.renewals.map((x,i)=>`<tr><td dir="ltr" style="text-align:right"><strong>${esc(x.username)}</strong></td>${PANELS.length>1?`<td>${panelBadge(x.panel_id,x.panel_name)}</td>`:''}<td>${esc(x.reason||x.state)}</td><td>${volume(x.target_limit)} / ${volume(x.remote_limit)}</td><td>${date(x.target_expire)} / ${date(x.remote_expire)}</td><td>${volume(x.remote_used)}</td><td><button class="btn s p" data-sync-row="${i}">رسیدگی</button></td></tr>`).join('')||`<tr><td colspan="${PANELS.length>1?7:6}" class="empty">تمدید نیازمند بررسی وجود ندارد.</td></tr>`}</tbody></table></div></section>
   <section class="card"><h3>مغایرت اکانت‌ها با پنل مادر</h3><div class="tw"><table><thead><tr><th>اکانت</th>${PANELS.length>1?'<th>سرور</th>':''}<th>همکار</th><th>حجم ثبت محلی</th><th>وضعیت پنل مادر</th></tr></thead><tbody>${r.issues.map(x=>`<tr><td dir="ltr" style="text-align:right"><strong>${esc(x.username)}</strong></td>${PANELS.length>1?`<td>${panelBadge(x.panel_id,x.panel_name)}</td>`:''}<td>${esc(x.reseller)}</td><td>${gbn(x.gb)}</td><td>${x.kind==='missing'?'در پنل مادر پیدا نشد':x.kind==='identity'?'شناسه اکانت تغییر کرده است':gbn(x.remote_gb)}</td></tr>`).join('')||`<tr><td colspan="${PANELS.length>1?5:4}" class="empty">مغایرتی پیدا نشد.</td></tr>`}</tbody></table></div></section>`;

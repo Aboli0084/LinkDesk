@@ -65,7 +65,7 @@ function missing_topups(string $pid,string $name,int $remoteId,int $rid): array 
         WHERE panel_id=? AND target=? AND action='user_edit' AND reseller_id IN (0,?)
         AND state='done' AND detail='' ORDER BY id DESC LIMIT 50");
     $q->execute([$pid,$name,$rid]);
-    $booked=db()->prepare("SELECT 1 FROM events WHERE panel_id=? AND username=? AND reseller_id=? AND type='add_gb' AND ts BETWEEN ? AND ? LIMIT 1");
+    $booked=db()->prepare("SELECT 1 FROM events WHERE panel_id=? AND username=? AND reseller_id=? AND type='add_gb' AND (audit_id=? OR (audit_id IS NULL AND ts BETWEEN ? AND ?)) LIMIT 1");
     $rows=[];
     foreach ($q as $row) {
         $before=json_decode($row['before_values'],true);
@@ -74,7 +74,7 @@ function missing_topups(string $pid,string $name,int $remoteId,int $rid): array 
         $delta=(int)($after['data_limit']??0)-(int)($before['data_limit']??0);
         if ($delta>0 && isset($before['data_limit'])) {
             $ts=(int)$row['ts'];
-            $booked->execute([$pid,$name,$rid,$ts-60,$ts+60]);
+            $booked->execute([$pid,$name,$rid,(int)$row['id'],$ts-60,$ts+60]);
             if ($booked->fetchColumn()) continue;
             $rows[]=['id'=>(int)$row['id'],'ts'=>$ts,'gb'=>$delta/1073741824];
         }
@@ -82,14 +82,37 @@ function missing_topups(string $pid,string $name,int $remoteId,int $rid): array 
     return $rows;
 }
 
+function verify_sale_state(string $pid,string $name,array $expected,int $id): array {
+    invalidate_users_cache($pid);
+    $remote=pg_ok('GET',ubase($name),null,$pid);
+    $GLOBALS['control_audit_after']=audit_state($remote);
+    if (($remote['username']??'')!==$name || ($id>0 && (int)($remote['id']??0)!==$id)
+        || (isset($expected['data_limit']) && (int)($remote['data_limit']??-1)!==(int)$expected['data_limit'])
+        || (array_key_exists('expire',$expected) && exp_ts($expected['expire'])!==exp_ts($remote['expire']??null))) {
+        fail('حجم، شناسه یا تاریخ سرور تأیید نشد. عملیات را تکرار نکنید و بخش مغایرت‌ها را بررسی کنید.',409);
+    }
+    return $remote;
+}
+
 function partner_statement(int $rid): array {
-    $q = db()->prepare("SELECT ts,id,'sale' src,type,username,panel_id,gb,days,amount amount,'' ref,'' note
-        FROM events WHERE reseller_id=? AND type IN ('create','renew','add_gb','replace_volume')
+    $q=db()->prepare("SELECT * FROM (
+        SELECT e.ts,e.id,'sale' src,e.type,e.username,e.panel_id,e.gb,e.days,e.amount,'' ref,'' note,
+            e.unit_price,d.note dispute,d.reply
+        FROM events e LEFT JOIN sale_disputes d ON d.event_id=e.id AND d.reseller_id=e.reseller_id
+        WHERE e.reseller_id=? AND e.type IN ('create','renew','add_gb','replace_volume')
         UNION ALL
-        SELECT ts,id,'payment' src,'payment' type,'' username,'' panel_id,0 gb,0 days,-amount amount,ref,note
-        FROM payments WHERE reseller_id=? ORDER BY ts DESC, src, id DESC LIMIT 250");
+        SELECT ts,id,'payment','payment','','',0,0,-amount,ref,note,NULL,NULL,NULL
+        FROM payments WHERE reseller_id=?
+    ) ORDER BY ts DESC,src,id DESC LIMIT 250");
     $q->execute([$rid,$rid]);
-    $rows = $q->fetchAll();
+    $rows=$q->fetchAll();
+    $balance=net_debt($rid);
+    foreach ($rows as &$row) {
+        $row['balance_after']=$balance;
+        $balance-=(int)$row['amount'];
+        $row['balance_before']=$balance;
+    }
+    unset($row);
     $pm = panels_map();
     foreach ($rows as &$r) {
         $pid = (string)($r['panel_id'] ?? '');
@@ -229,6 +252,9 @@ function renew_account(array $m, array $in, string $actor): array {
         }
     }
     $GLOBALS['control_audit_after']=audit_state($limit!==null?$reset:$changed);
+    db()->prepare("UPDATE renew_jobs SET state='review',reason='تأیید نهایی سرور' WHERE id=?")->execute([$id]);
+    $verified=verify_sale_state($pid,$name,['data_limit'=>$limit,'expire'=>$expire],(int)($cur['id']??0));
+    if ((int)($verified['used_traffic']??-1)!==0) fail('ریست مصرف تأیید نشد. تمدید را تکرار نکنید.',409);
     finish_renewal($job,$actor);
     return ['request_id'=>$id];
 }
@@ -266,7 +292,9 @@ function sync_issues(?string $filterPanel = null): array {
         $j['remote_used'] = $u['used_traffic'] ?? null;
     }
     unset($j);
-    return ['issues'=>$bad,'renewals'=>$jobs,'panel_warnings'=>$GLOBALS['PANEL_ERRORS']??[]];
+    $q=db()->query("SELECT id,ts,action,target,panel_id,detail FROM control_audit WHERE state='review'
+        AND action IN ('user_create','user_edit','user_migrate','user_renew'){$jWhere} ORDER BY id DESC LIMIT 50");
+    return ['issues'=>$bad,'renewals'=>$jobs,'reviews'=>$q->fetchAll(),'panel_warnings'=>$GLOBALS['PANEL_ERRORS']??[]];
 }
 
 function payment_reference(mixed $input): string {

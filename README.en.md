@@ -16,6 +16,12 @@ Use Show all accounts to clear filters. Owners can check the server, reseller pe
 
 For existing installations, back up your data and configuration, then extract the [upgrade package](https://github.com/Aboli0084/LinkDesk/releases/latest/download/LinkDesk-upgrade.zip) into the installation root.
 
+## Reseller operations
+
+Owners can preview reseller account visibility and open individual accounts with their own permissions. Batch migrations check destination names and groups before moving active, finite subscriptions. The source is disabled only after the destination is verified. Review incomplete operations under Operations.
+
+Statements show balances before and after each entry, recorded rates for new sales, and dispute replies. Download the private configuration and database separately before upgrading. The schema upgrade from 11 to 12 creates a checked SQLite backup.
+
 ## Installation
 
 1. Check for PHP 8.1+ with PDO SQLite, cURL, mbstring, OpenSSL and sessions. Use HTTPS and a writable directory with working file locks. The host must allow outbound HTTPS to your PasarGuard API.

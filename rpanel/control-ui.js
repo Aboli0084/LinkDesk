@@ -14,7 +14,11 @@ async function confirmSale(action,payload){
     ...(quote.unit_price!=null&&quote.gb>0&&(ME?.role==='reseller'||quote.reseller_name)?['تعرفه هر گیگ ('+(quote.panel_name||'سرور')+'): '+money(quote.unit_price)]:[]),
     'مبلغ کل سفارش: '+money(quote.amount),
     ...(quote.hwid_limit==null?[]:['سقف دستگاه: '+(quote.hwid_limit===0?'بدون سقف اختصاصی':fn(quote.hwid_limit))]),
-    ...(quote.expire?['انقضا: '+jts(quote.expire)]:[]),
+    ...(quote.intent?.prior_volume!=null?['حجم قبلی: '+gb(quote.intent.prior_volume)+' · حجم جدید: '+gb(action==='user_edit'?quote.intent.prior_volume+quote.gb*1073741824:quote.gb*1073741824)]:[]),
+    ...(quote.intent?.prior_expire?['انقضای قبلی: '+jts(quote.intent.prior_expire)]:[]),
+    ...(quote.expire?['انقضای جدید: '+jts(quote.expire)]:[]),
+    ...(quote.intent?.prior_expire>quote.expire?['هشدار: اعتبار اشتراک کوتاه‌تر می‌شود.']:[]),
+    ...(quote.balance_after==null?[]:['ماندهٔ قبلی: '+money(quote.balance_after-quote.amount)]),
     ...(quote.balance_after==null?[]:[quote.balance_after>0?'بدهی پس از سفارش: '+money(quote.balance_after):'اعتبار ریالی پس از سفارش: '+money(-quote.balance_after)]),
     ...(quote.credit_after==null?[]:['مانده حجم پیش‌خرید پس از سفارش: '+gb(quote.credit_after)]),
     ...(quote.requires_approval?['این سفارش برای تأیید مدیر ثبت می‌شود:',...quote.reasons]:[])

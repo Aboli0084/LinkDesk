@@ -75,102 +75,19 @@ switch ($act) {
         ok(['user' => norm_user($d, [], $pid), 'panel_id' => $pid, 'sub' => sub_url($d, $pid), 'token' => sub_token(sub_url($d, $pid))]);
     }
 
+    case 'migration_preview':
     case 'user_migrate': {
-        require_permission($m, 'accounts');
-        require_permission($m, 'create');
-        actor_sale_check($m, 'user_create');
-        $owner = $m['role'] === 'owner';
-        $name = trim((string)($in['username'] ?? ''));
-        if ($name === '') fail('نام کاربری نامعتبر است.');
-        $fromPid = valid_panel_id($in['from_panel_id'] ?? $in['panel_id'] ?? null);
-        $toPid = valid_panel_id($in['to_panel_id'] ?? null);
-        if ($fromPid === $toPid) fail('سرور مقصد باید با سرور فعلی متفاوت باشد.');
-        assert_access($m, $name, $fromPid);
-        check_pending_renewal($name, $fromPid);
-
-        $cur = checked_remote($name, $fromPid);
-        $rid = $owner ? acct_rid($name, $fromPid) : (int)$m['id'];
-        $r = $rid > 0 ? reseller_row($rid) : null;
-
-        if ($owner) {
-            $gids = array_values(array_unique(array_filter(array_map('intval', (array)($in['group_ids'] ?? [])), fn($v) => $v > 0)));
-            if (!$gids) {
-                [$c, $gd] = pg_try('GET', '/api/groups/simple', null, $toPid);
-                $gList = ($c >= 200 && $c < 300 && is_array($gd)) ? ($gd['groups'] ?? (array_is_list($gd) ? $gd : [])) : [];
-                if (!empty($gList[0]['id'])) $gids = [(int)$gList[0]['id']];
-            }
-        } else {
-            $allowed = reseller_allowed_groups($r, $toPid);
-            if (!$allowed) fail('شما مجوز ساخت اکانت در سرور مقصد را ندارید.', 403);
-            $gids = [$allowed[0]];
+        $preview=$act==='migration_preview';
+        $name=trim((string)($in['username']??''));
+        $from=valid_panel_id($in['from_panel_id']??$in['panel_id']??null);
+        $to=valid_panel_id($in['to_panel_id']??null);
+        $new=trim((string)($in['new_username']??'')) ?: $name;
+        $plan=migration_plan($m,$from,$to,$name,$new);
+        if ($preview) ok(['plan'=>$plan]);
+        if (!empty($in['quote_version']) && !hash_equals($plan['version'],(string)$in['quote_version'])) {
+            fail('مشخصات انتقال تغییر کرده است. دوباره بررسی کنید.',409);
         }
-        if (!$gids) fail('گروهی در سرور مقصد یافت نشد.');
-
-        $used = (int)($cur['used_traffic'] ?? 0);
-        $limit = (int)($cur['data_limit'] ?? 0);
-        $remBytes = $limit > 0 ? max(gb2b(1), $limit - $used) : gb2b(30);
-        $remGb = round($remBytes / 1073741824, 2);
-        $curExp = exp_ts($cur['expire'] ?? null);
-        $now = time();
-        $newExp = ($curExp && $curExp > $now + 3600) ? $curExp : ($now + 30 * 86400);
-
-        $newName = trim((string)($in['new_username'] ?? $name));
-        if ($newName === '') $newName = $name;
-        validate_account_name($newName);
-
-        // Calculate price difference if migrating to a pricier server
-        $diffAmount = 0;
-        if ($r) {
-            $oldP = reseller_price_gb($r, $fromPid);
-            $newP = reseller_price_gb($r, $toPid);
-            if ($newP > $oldP) {
-                $diffAmount = (int)round($remGb * ($newP - $oldP));
-            }
-        }
-
-        $body = [
-            'username' => $newName,
-            'status' => 'active',
-            'data_limit' => $remBytes,
-            'expire' => gmdate('Y-m-d\TH:i:s\Z', $newExp),
-            'group_ids' => $gids,
-            'note' => mb_substr((string)($cur['note'] ?? ''), 0, 500),
-            'data_limit_reset_strategy' => 'no_reset',
-        ];
-        if (isset($cur['hwid_limit']) && $cur['hwid_limit'] !== null) $body['hwid_limit'] = (int)$cur['hwid_limit'];
-        $created = create_upstream_account($body, $toPid);
-
-        // Disable old account on source server so user cannot use both simultaneously
-        $deleteOld = !empty($in['delete_old']) && ($owner || has_permission($m, 'delete'));
-        if ($deleteOld) {
-            pg_try('DELETE', scoped_user_path($m, $name, $fromPid), null, $fromPid);
-        } else {
-            pg_try('PUT', scoped_user_path($m, $name, $fromPid), ['status' => 'disabled'], $fromPid);
-        }
-
-        invalidate_users_cache($fromPid);
-        invalidate_users_cache($toPid);
-
-        db()->beginTransaction();
-        if ($deleteOld) {
-            db()->prepare('DELETE FROM accounts WHERE panel_id=? AND username=?')->execute([$fromPid, $name]);
-        }
-        if ($rid > 0) {
-            db()->prepare('INSERT OR REPLACE INTO accounts(panel_id,username,reseller_id,gb,created,remote_id,is_trial) VALUES(?,?,?,?,?,?,0)')
-                ->execute([$toPid, $newName, $rid, $remGb, $now, (int)($created['id'] ?? 0)]);
-            if ($diffAmount > 0) {
-                add_event($rid, $newName, 'add_gb', 0, 0, $diffAmount, $toPid);
-            }
-        }
-        db()->commit();
-        $oldContact = get_customer_contact($fromPid, $name);
-        if ($oldContact['customer_name'] !== '' || $oldContact['customer_phone'] !== '' || $oldContact['customer_telegram'] !== '') {
-            save_customer_contact($toPid, $newName, $oldContact['customer_name'], $oldContact['customer_phone'], $oldContact['customer_telegram']);
-        }
-        $fromTitle = panel_cfg($fromPid)['name'];
-        $toTitle = panel_cfg($toPid)['name'];
-        logAct($A, 'انتقال سرور', "$name: $fromTitle ← $toTitle ({$remGb}GB)");
-        ok(['user' => norm_user($created, [], $toPid), 'panel_id' => $toPid, 'diff_amount' => $diffAmount]);
+        ok(migrate_subscription($m,$plan,!empty($in['delete_old'])));
     }
 
     case 'broadcast_save': {
@@ -439,6 +356,7 @@ switch ($act) {
         ok();
     }
 
+    case 'backup_preview':
     case 'backup_restore': {
         need_owner();
         $b64 = (string)($in['data'] ?? '');
@@ -453,6 +371,7 @@ switch ($act) {
         $dir = data_dir();
         $tmp = $dir . '/.restore-' . bin2hex(random_bytes(6)) . '.sqlite';
         if (@file_put_contents($tmp, $bin) === false) fail('نوشتن فایل موقت روی هاست ممکن نشد.', 500);
+        register_shutdown_function(static function() use ($tmp){if(is_file($tmp)) @unlink($tmp);});
         try {
             $testPdo = new PDO('sqlite:' . $tmp);
             $testPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
@@ -463,10 +382,18 @@ switch ($act) {
             if (!in_array('resellers', $tables, true) || !in_array('accounts', $tables, true)) {
                 fail('این فایل SQLite متعلق به این پنل نیست.');
             }
+            $counts=[];
+            foreach (['accounts','resellers','payments','events'] as $table) {
+                if (!in_array($table,$tables,true)) fail('ساختار نسخهٔ پشتیبان ناقص است.');
+                $counts[$table]=(int)$testPdo->query('SELECT COUNT(*) FROM '.$table)->fetchColumn();
+            }
+            $last=(int)$testPdo->query('SELECT MAX(ts) FROM events')->fetchColumn();
             $testPdo = null;
+            if ($act==='backup_preview') ok(['counts'=>$counts,'last_event'=>$last,'hash'=>hash('sha256',$bin)]);
+            if (!hash_equals(hash('sha256',$bin),(string)($in['hash']??''))) fail('ابتدا پیش‌نمایش همین فایل را بررسی کنید.',409);
             // Save safety backup of current DB first
             $safe = backup_dir() . '/pre-restore-' . gmdate('Y-m-d-His') . '.sqlite';
-            try { backup_copy($safe); } catch (Throwable) {}
+            backup_copy($safe);
             $target = $dir . '/panel_db.sqlite';
             if (!@rename($tmp, $target)) {
                 if (!@copy($tmp, $target)) fail('جایگزینی فایل دیتابیس ممکن نشد.', 500);

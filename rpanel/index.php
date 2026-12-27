@@ -90,13 +90,20 @@ function db(): PDO {
     try { $pdo->setAttribute(PDO::ATTR_EMULATE_PREPARES, false); } catch (Throwable) {}
     $pdo->exec('PRAGMA busy_timeout=8000');
     $pdo->exec('PRAGMA synchronous=NORMAL');
-    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() === 11) return $pdo;
+    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() === 12) return $pdo;
     $schemaLock = @fopen("$dir/schema.lock", 'c');
     $locked = $schemaLock && function_exists('flock') ? @flock($schemaLock, LOCK_EX) : false;
-    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() === 11) {
+    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() === 12) {
         if ($locked) @flock($schemaLock, LOCK_UN);
         if ($schemaLock) @fclose($schemaLock);
         return $pdo;
+    }
+    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn()===11) {
+        $prior=backup_dir().'/pre-upgrade-'.gmdate('Y-m-d-His').'-'.bin2hex(random_bytes(4)).'.sqlite';
+        $pdo->exec('VACUUM INTO '.$pdo->quote($prior));
+        $check=new PDO('sqlite:'.$prior);
+        if ($check->query('PRAGMA quick_check')->fetchColumn()!=='ok') throw new RuntimeException('پشتیبان پیش از ارتقا تأیید نشد.');
+        unset($check);
     }
     $GLOBALS['IN_DB_INIT'] = true;
     $defPanel = $pdo->quote(default_panel_id());
@@ -180,7 +187,11 @@ function db(): PDO {
     col_add($pdo, 'sale_requests', 'panel_id', "TEXT NOT NULL DEFAULT $defPanel");
     col_add($pdo, 'control_audit', 'panel_id', "TEXT NOT NULL DEFAULT $defPanel");
 
-    $pdo->exec('PRAGMA user_version=11');
+    col_add($pdo,'events','unit_price','INTEGER');
+    col_add($pdo,'events','audit_id','INTEGER');
+    $pdo->exec("CREATE TABLE IF NOT EXISTS sale_disputes(event_id INTEGER PRIMARY KEY,reseller_id INTEGER NOT NULL,
+        note TEXT NOT NULL,ts INTEGER NOT NULL,reply TEXT NOT NULL DEFAULT '')");
+    $pdo->exec('PRAGMA user_version=12');
     $pdo->exec('COMMIT');
     $GLOBALS['IN_DB_INIT'] = false;
     if ($locked) @flock($schemaLock, LOCK_UN);
@@ -213,8 +224,16 @@ function logAct(string $actor, string $action, string $detail = ''): void {
 function add_event(int $rid, string $user, string $type, float $gb = 0, int $days = 0, int $amount = 0, ?string $pid = null): void {
     if ($rid <= 0) return;
     $panel = valid_panel_id($pid);
-    db()->prepare('INSERT INTO events(ts,reseller_id,username,type,gb,days,amount,panel_id) VALUES(?,?,?,?,?,?,?,?)')
-        ->execute([time(), $rid, $user, $type, $gb, $days, $amount, $panel]);
+    $price=$gb>0 && $amount>0 ? reseller_price_gb(reseller_row($rid),$panel) : null;
+    $audit=$GLOBALS['control_audit_id']??null;
+    $p=db();
+    $p->prepare('INSERT INTO events(ts,reseller_id,username,type,gb,days,amount,panel_id,unit_price,audit_id) VALUES(?,?,?,?,?,?,?,?,?,?)')
+        ->execute([time(),$rid,$user,$type,$gb,$days,$amount,$panel,$price,$audit]);
+    if ($audit && $amount>0) {
+        $q=$p->prepare('SELECT amount FROM events WHERE id=? AND reseller_id=? AND audit_id=?');
+        $q->execute([(int)$p->lastInsertId(),$rid,$audit]);
+        if ((int)$q->fetchColumn()!==$amount) fail('سند مالی تأیید نشد. عملیات را تکرار نکنید.',409);
+    }
 }
 
 /* ───────────── PasarGuard multi-panel client ───────────── */
@@ -642,6 +661,8 @@ function backup_copy(string $file): void {
         if (!@copy($src, $file)) throw new RuntimeException('ساخت فایل پشتیبان ممکن نشد.');
     }
     @chmod($file, 0600);
+    $verify=new PDO('sqlite:'.$file);
+    if ($verify->query('PRAGMA quick_check')->fetchColumn()!=='ok') throw new RuntimeException('پشتیبان سالم نیست.');
 }
 
 function backup_run(): void {
@@ -1016,7 +1037,7 @@ if (isset($_GET['api'])) {
         if (!is_array($in)) fail('داده درخواست نامعتبر است.',409);
         if (empty($in['panel_id']) && !empty($req['panel_id'])) $in['panel_id'] = $req['panel_id'];
     }
-    if (empty($GLOBALS['sale_quote_mode']) && in_array($act, ['user_create','user_trial_create','user_migrate','user_contact_save','user_edit','book_missing_topup','user_reset','user_revoke','user_delete','user_assign','reseller_save','reseller_delete','reseller_api_key','brand_save','user_renew','receipt_submit','receipt_review','payment_add','plan_save','plan_delete','sync_resolve','control_save','control_switch','approval_review','control_customer_batch','device_policy_save','broadcast_save','payment_card_save','ticket_create','ticket_reply','panel_save','panel_delete','stock_add','stock_settings','backup_restore'], true)) {
+    if (empty($GLOBALS['sale_quote_mode']) && in_array($act, ['user_create','user_trial_create','user_migrate','user_contact_save','user_edit','book_missing_topup','sale_dispute','user_reset','user_revoke','user_delete','user_assign','reseller_save','reseller_delete','reseller_api_key','brand_save','user_renew','receipt_submit','receipt_review','payment_add','plan_save','plan_delete','sync_resolve','control_save','control_switch','approval_review','control_customer_batch','device_policy_save','broadcast_save','payment_card_save','ticket_create','ticket_reply','panel_save','panel_delete','stock_add','stock_settings','backup_restore'], true)) {
         lock_changes();
         if ($m['role'] === 'reseller' && !me()) fail('نیاز به ورود', 401);
     }
@@ -1132,15 +1153,27 @@ if (isset($_GET['api'])) {
         ok(['d'=>$d]);
     }
 
+    case 'reseller_preview':
     case 'users': {
+        $preview=$act==='reseller_preview';
+        $viewer=$m;
+        if ($preview) {
+            need_owner();
+            $rid=valid_int($in['reseller_id']??0,1,PHP_INT_MAX,'همکار');
+            $partner=reseller_row($rid);
+            $viewer=['role'=>'reseller','id'=>$rid];
+            if (!$partner['active'] || $partner['archived']) fail('حساب همکار غیرفعال است.',409);
+            if (!has_permission($viewer,'accounts')) fail('مجوز مشاهدهٔ اکانت‌ها برای این همکار غیرفعال است.',403);
+        }
+        $hidden=[];
         require_permission($m,'accounts');
-        $isOwner=$m['role']==='owner';
+        $isOwner=$viewer['role']==='owner';
         $fp = valid_panel_id($in['panel_id'] ?? 'all', true);
-        $allowed=$isOwner ? array_keys(panels_map()) : reseller_allowed_panels(reseller_row((int)$m['id']));
+        $allowed=$isOwner ? array_keys(panels_map()) : reseller_allowed_panels(reseller_row((int)$viewer['id']));
         if (!$isOwner && $fp==='all' && count($allowed)===1) $fp=$allowed[0];
-        $own=own_map($isOwner?null:$m['id'], $fp);
+        $own=own_map($isOwner?null:$viewer['id'], $fp);
         $hiddenCount = 0;
-        $owned=owned_rows($isOwner?null:(int)$m['id'], $fp);
+        $owned=owned_rows($isOwner?null:(int)$viewer['id'], $fp);
         if (!$isOwner && $fp!=='all' && !in_array($fp,$allowed,true)) fail('این سرور در دسترس شما نیست.',403);
         if (!$isOwner && $fp==='all') {
             $remoteUsers=[];
@@ -1166,6 +1199,7 @@ if (isset($_GET['api'])) {
                 $identity=listed_account_status($owned[$k],$u);
                 if (!$isOwner && $identity!=='verified') {
                     $hiddenCount++;
+                    if ($preview) $hidden[]=['username'=>$u['username'],'panel_id'=>$pid,'reason'=>$identity];
                     continue;
                 }
             }
@@ -1176,9 +1210,18 @@ if (isset($_GET['api'])) {
         }
         $trialLeft = null;
         if (!$isOwner) {
-            $rNow = reseller_row((int)$m['id']);
+            $rNow = reseller_row((int)$viewer['id']);
             $lim = max(0, (int)($rNow['daily_trial_limit'] ?? 3));
-            $trialLeft = ['limit' => $lim, 'used' => reseller_trials_today((int)$m['id'])];
+            $trialLeft = ['limit' => $lim, 'used' => reseller_trials_today((int)$viewer['id'])];
+        }
+        if ($preview) {
+            $seen=[];
+            foreach ($remoteUsers as $u) $seen[acct_key($u['panel_id'],$u['username'])]=true;
+            foreach ($owned as $k=>$row) {
+                if (!isset($seen[$k])) $hidden[]=['username'=>$row['username'],'panel_id'=>$row['panel_id'],
+                    'reason'=>isset($GLOBALS['PANEL_ERRORS'][$row['panel_id']])?'offline':'missing'];
+            }
+            ok(['users'=>$rows,'hidden'=>$hidden]);
         }
         ok(['users' => $rows, 'identity_warnings'=>$hiddenCount, 'trial_quota' => $trialLeft, 'panel_warnings' => $GLOBALS['PANEL_ERRORS'] ?? []]);
     }
@@ -1269,6 +1312,7 @@ if (isset($_GET['api'])) {
         }
         $GLOBALS['control_audit_after']=audit_state($d);
         invalidate_users_cache($pid);
+        $d=verify_sale_state($pid,$name,$body,(int)($d['id']??0));
         if ($rid > 0) {
             db()->beginTransaction();
             db()->prepare('INSERT OR REPLACE INTO accounts(panel_id,username,reseller_id,gb,created,remote_id) VALUES(?,?,?,?,?,?)')->execute([$pid,$name,$rid,$gb,time(),(int)($d['id']??0)]);
@@ -1402,6 +1446,9 @@ if (isset($_GET['api'])) {
             }
         }
         if (!$body) fail('تغییری ارسال نشد');
+        if (isset($body['expire']) && exp_ts($cur['expire']??null)>exp_ts($body['expire']) && empty($in['confirm_shorter'])) {
+            fail('تاریخ جدید اعتبار را کوتاه می‌کند. ابتدا تغییر را تأیید کنید.',409);
+        }
         $debit = volume_debit($r,gb2b($addGb));
         if ($addGb>0||$addDays>0) {
             if (!$owner && isset($in['status'])) fail('تغییر وضعیت را جدا از فروش ثبت کن.');
@@ -1413,14 +1460,9 @@ if (isset($_GET['api'])) {
         audit_start($A,$rid,$act,$name,audit_state($cur),audit_state(array_replace($cur,$body)),$pid);
         $changed=pg_ok('PUT',$target,$body,$pid);
         $GLOBALS['control_audit_after']=audit_state(array_replace($cur,$body,$changed));
-        if ($addGb > 0 && !isset($changed['data_limit'])) {
-            $changed=pg_ok('GET',ubase($name),null,$pid);
-        }
-        if ($addGb > 0 && isset($changed['id']) && (int)$changed['id'] !== (int)($cur['id']??0)) {
-            fail('شناسهٔ اکانت تغییر کرده است. وضعیت پنل مادر را بررسی کنید.',409);
-        }
-        if ($addGb > 0 && (!isset($changed['data_limit']) || (int)$changed['data_limit'] !== $body['data_limit'])) {
-            fail('سقف حجم تأیید نشد. قبل از تکرار، وضعیت پنل مادر را بررسی کنید.',409);
+        if ($addGb>0 || $addDays>0 || isset($in['set_gb']) || isset($in['expire_date'])) {
+            $expected=$body+array_intersect_key($cur,array_flip(['expire','data_limit']));
+            $changed=verify_sale_state($pid,$name,$expected,(int)($cur['id']??0));
         }
         invalidate_users_cache($pid);
         db()->beginTransaction();
@@ -1988,7 +2030,7 @@ if (isset($_GET['api'])) {
             'telegram' => ($CFG['telegram_bot_token'] ?? '') !== '',
             'failed_24h' => (int)$fc->fetch()['c'],
             'failed' => $fl->fetchAll(),
-            'backups' => array_map(fn($x) => ['name' => basename($x), 'size' => filesize($x)], array_reverse(glob(backup_dir() . '/panel-*.sqlite') ?: [])),
+            'backups' => array_map(fn($x) => ['name' => basename($x), 'size' => filesize($x)], array_reverse(array_merge(glob(backup_dir() . '/panel-*.sqlite') ?: [],glob(backup_dir() . '/pre-upgrade-*.sqlite') ?: []))),
             'panel_url' => panel_cfg()['url'],
             'panels' => $panelsOut,
             'owner_user' => (string)$CFG['owner_user'],
@@ -2008,6 +2050,16 @@ if (isset($_GET['api'])) {
     case 'backup_download': {
         need_owner();
         $name = (string)($in['name'] ?? '');
+        if ($name==='config') {
+            $file=getenv('RPANEL_CONFIG')?:__DIR__.'/config.php';
+            if (!is_file($file)) fail('فایل تنظیمات پیدا نشد.',404);
+            while (ob_get_level()>0) ob_end_clean();
+            header('Content-Type: application/octet-stream');
+            header('Cache-Control: no-store');
+            header('Content-Disposition: attachment; filename="config.php"');
+            readfile($file);
+            exit;
+        }
         $dir = backup_dir();
         $fresh = $name === '';
         if ($fresh) {
@@ -2018,7 +2070,7 @@ if (isset($_GET['api'])) {
             });
             backup_copy($file);
         } else {
-            if (!preg_match('/^panel-\d{4}-\d{2}-\d{2}\.sqlite$/', $name)) fail('نام فایل پشتیبان معتبر نیست.', 400);
+            if (!preg_match('/^(?:panel-\d{4}-\d{2}-\d{2}|pre-upgrade-\d{4}-\d{2}-\d{2}-\d{6}-[a-f0-9]{8})\.sqlite$/D', $name)) fail('نام فایل پشتیبان معتبر نیست.', 400);
             $file = $dir . '/' . $name;
             if (!is_file($file)) fail('فایل پشتیبان پیدا نشد', 404);
         }

@@ -51,7 +51,7 @@ async function vUsers(force=false){
    <div><label for="so">مرتب‌سازی</label><select id="so">${SORTS.map(([key,label])=>`<option value="${key}" ${SORT===key?'selected':''}>${label}</option>`).join('')}</select></div>
    <div class="account-view-tools"><div class="workspace-tabs" aria-label="نوع نمایش"><button type="button" data-layout="cards">کارت‌ها</button><button type="button" data-layout="list">فهرست</button></div><button class="btn s" id="ex">${ic('dl')} CSV</button></div>
    <div class="chips account-chips" id="chips"></div></section>
-   <div class="results-line sub"><span id="accountResult"></span><button class="btn s" id="clearAccountFilters" type="button">نمایش همهٔ حساب‌ها</button></div><div id="ul"></div><div id="pager" class="pager"></div>`;
+   <div class="results-line sub"><span id="accountResult"></span>${owner&&PANELS.length>1?'<button type="button" class="btn s" id="batchMove">انتقال انتخاب‌شده‌ها</button>':''}<button class="btn s" id="clearAccountFilters" type="button">نمایش همهٔ حساب‌ها</button></div><div id="ul"></div><div id="pager" class="pager"></div>`;
   if($('#nu'))$('#nu').onclick=guard(newUser);
   const reset=()=>{ACCOUNT_PAGE=1;drawUsers()};
   $('#clearAccountFilters').onclick=()=>{
@@ -85,6 +85,12 @@ function drawUsers(){
   $('#pager').innerHTML=`<span>صفحه ${fn(ACCOUNT_PAGE)} از ${fn(total)}</span><div><button class="btn s" id="prevPage" ${ACCOUNT_PAGE===1?'disabled':''}>قبلی</button> <button class="btn s" id="nextPage" ${ACCOUNT_PAGE===total?'disabled':''}>بعدی</button></div>`;
   $('#prevPage').onclick=()=>{ACCOUNT_PAGE--;drawUsers()};$('#nextPage').onclick=()=>{ACCOUNT_PAGE++;drawUsers()};
   const outlet=$('#ul');
+  const batch=$('#batchMove');
+  if(batch)batch.onclick=()=>{
+    const chosen=[...outlet.querySelectorAll('[data-move]:checked')].map(b=>rows[+b.dataset.move]);
+    if(!chosen.length)return toast('ابتدا حساب‌ها را انتخاب کنید.','err');
+    migrateAccountModal(chosen);
+  };
   const canRenew=(can('renew_time')||can('renew_volume'))&&!RB?.sales_hold;
   const canTopup=can('volume')&&!RB?.sales_hold;
   outlet.className=list?'subscription-rows':'subscription-cards';
@@ -103,6 +109,7 @@ function drawUsers(){
     <div class="subscription-date"><span>انقضا</span><b>${jd(u.expire)}</b><small>${esc(dleft(u)||'بدون محدودیت زمانی')}</small></div>
     <div class="subscription-footer">${owner&&u.note?`<span class="sub">${esc(u.owner||'بدون همکار')}</span>`:'<span></span>'}
       <div class="quick-card-actions">
+        ${batch?`<label class="check-inline"><input type="checkbox" data-move="${idx}">انتخاب</label>`:''}
         ${canRenew?`<button type="button" class="btn s p" data-qr="${idx}">${u.is_trial?'ارتقا ۳۰ روزه':'تمدید ۳۰ روزه'}</button>`:''}
         ${canTopup?`<button type="button" class="btn s" data-qv="${idx}">+ حجم</button>`:''}
         ${needsRemind?`<button type="button" class="btn s" data-qrem="${idx}" title="پیام یادآوری تمدید">${ic('tg')} یادآوری</button>`:''}
@@ -297,7 +304,7 @@ function accountActions(el,u,j,owner,run){
     <details class="more"><summary>تنظیمات خام و پلن بعدی</summary><pre class="raw-config ltr">${esc(JSON.stringify({panel_id:u.panel_id,group_ids:u.group_ids??[],proxy_settings:u.proxy_settings??{},next_plan:u.next_plan??null},null,2))}</pre></details><div id="advForm"></div></section>`:''}</div>
     <div>${owner?'<section class="card"><h3>تخصیص به همکار</h3><div id="assignForm"><p class="sub">در حال دریافت همکاران…</p></div></section>':''}
     <section class="card account-operations"><h3>عملیات اکانت</h3><div class="account-ops-btns">
-    ${PANELS.length>1&&(owner||(can('create')&&!RB?.sales_hold&&PANELS.filter(p=>p.id!==u.panel_id&&p.can_create).length))?`<button class="btn" id="migSrvBtn">${ic('server')} انتقال بین تانل / مستقیم</button>`:''}
+    ${PANELS.length>1&&(owner||(can('create')&&!RB?.sales_hold&&PANELS.filter(p=>p.id!==u.panel_id&&p.can_create).length))?`<button class="btn" id="migSrvBtn">${ic('server')} انتقال به سرور دیگر</button>`:''}
     ${editStatus?`<button class="btn" id="tg" ${!owner&&!finite&&u.status==='disabled'?'disabled':''}>${u.status==='disabled'?'فعال‌سازی':'غیرفعال‌سازی'}</button>`:''}
     ${reset?`<button class="btn" id="rs" ${!owner&&!finite?'disabled':''}>ریست مصرف</button>`:''}
     ${can('revoke')?'<button class="btn" id="rv">تعویض لینک اشتراک</button>':''}
@@ -371,6 +378,13 @@ function accountActions(el,u,j,owner,run){
       for(const [id,key] of [['advGb','set_gb'],['advDate','expire_date'],['advReset','reset_strategy']]){
         const field=$('#'+id,el);if(!field.reportValidity())throw new Error('مقادیر تنظیمات را بررسی کن.');
         if(field.value!=='')p[key]=field.value;
+      }
+      if(p.expire_date){
+        const current=u.expire?dateForField(Date.parse(u.expire)/1000):'';
+        const shorter=current&&p.expire_date<current;
+        const msg=(shorter?'هشدار: اعتبار کوتاه می‌شود.\n':'')+'انقضای قبلی: '+jd(u.expire)+'\nانقضای جدید: '+jd(p.expire_date+'T12:00:00Z');
+        if(!confirm(msg))throw new Error('تغییر تاریخ لغو شد.');
+        p.confirm_shorter=!!shorter;
       }
       return p;
     },'تنظیمات ذخیره شد');

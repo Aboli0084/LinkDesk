@@ -20,11 +20,11 @@
 <div id="app"><main class="plain-login"><div class="login-shell"><div class="card login-form"><h1>ورود به پنل</h1><p class="sub" role="status">در حال بررسی وضعیت ورود…</p><noscript>برای استفاده از پنل، جاوااسکریپت را فعال کنید.</noscript></div></div></main></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script src="assets/qrcode.min.js" defer></script>
-<script src="business-ui.js?v=22"></script>
+<script src="business-ui.js?v=25"></script>
 <script src="account-guide.js?v=22"></script>
-<script src="account-ui.js?v=24"></script>
-<script src="control-ui.js?v=22"></script>
-<script src="pro-ui.js?v=22"></script>
+<script src="account-ui.js?v=25"></script>
+<script src="control-ui.js?v=25"></script>
+<script src="pro-ui.js?v=25"></script>
 <script>
 const $=(s,r=document)=>r.querySelector(s);
 let CSRF=null,ME=null,RB=null,BRAND='لینک‌دسک',PANELS=[],DEFAULT_PANEL='p1',ACTIVE_PANEL=localStorage.getItem('active_panel')||'all';
@@ -496,6 +496,26 @@ async function vDetail(id){
   <section id="partnerReport"></section>`;
   view.querySelector('[data-cp]').onclick=e=>copy(e.currentTarget.dataset.cp);
   if($('#rsAccounts'))$('#rsAccounts').onclick=()=>{RESELLER_FILTER=owner?r.username:'';FILT='all';QS='';ACCOUNT_PAGE=1;PAGE='users';render()};
+  if(owner){
+    $('#ed').insertAdjacentHTML('beforebegin','<button class="btn command-btn" id="previewPartner">نمای حساب‌های همکار</button>');
+    $('#previewPartner').onclick=guard(async()=>{
+      const data=await api('reseller_preview',{reseller_id:id,panel_id:'all',refresh:true});
+      const reason={changed_id:'شناسه تغییر کرده',unverified:'تخصیص تأیید نشده',missing_id:'شناسه دریافت نشد',offline:'سرور در دسترس نیست',missing:'در فهرست سرور نیست'};
+      openM(`<div class="panel-heading"><h3>نمای همکار · ${esc(r.name||r.username)}</h3><button class="btn s" onclick="closeM()">بستن</button></div>
+        <p>فقط خواندنی · همهٔ سرورها · ${fn(data.users.length)} حساب قابل مشاهده</p>
+        ${data.users.map((u,i)=>`<p><bdi>${esc(u.username)}</bdi> · ${esc(u.panel_name)} · ${esc(SL[u.status]||u.status)} · ${jd(u.expire)}
+          <button type="button" class="btn s" data-manage-partner="${i}">مدیریت اشتراک</button></p>`).join('')}
+        ${data.hidden.length?'<h3>حساب‌های پنهان و علت</h3>':''}
+        ${data.hidden.map((u,i)=>`<p><bdi>${esc(u.username)}</bdi> · ${esc(panelLabel(u.panel_id))} · ${reason[u.reason]}
+          ${['changed_id','unverified','missing_id'].includes(u.reason)?`<button type="button" class="btn s" data-manage-hidden="${i}">بررسی تخصیص</button>`:''}</p>`).join('')}`);
+      $('#mb').querySelectorAll('[data-manage-partner],[data-manage-hidden]').forEach(b=>b.onclick=()=>{
+        const u=b.hasAttribute('data-manage-partner')?data.users[+b.dataset.managePartner]:data.hidden[+b.dataset.manageHidden];
+        closeM();
+        showAccount(u.username,u.panel_id);
+        if(b.hasAttribute('data-manage-hidden'))ACCOUNT_SECTION='actions';
+      });
+    });
+  }
   if(owner)$('#ed').onclick=guard(async()=>{await loadRes();await loadAllGroups();if(view.isConnected)resForm(RES.find(x=>x.id==id))});
   view.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{DETAIL_TAB=b.dataset.tab;showTab()});
   showTab();
@@ -1016,6 +1036,8 @@ async function vSet(){
     if(!r.ok){let m='خطا';try{m=(await r.json()).error||m}catch(e){}throw new Error(m)}
     const b=await r.blob();const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=/filename="([^"]+)"/.exec(r.headers.get('Content-Disposition')||'')?.[1]||name||'panel.sqlite';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);toast('پشتیبان دانلود شد')};
   $('#bk').onclick=guard(()=>dlb(''));
+  $('#bk').insertAdjacentHTML('afterend','<button class="btn s" id="bkCfg">دانلود تنظیمات خصوصی</button>');
+  $('#bkCfg').onclick=guard(()=>dlb('config'));
   document.querySelectorAll('[data-bk]').forEach(b=>b.onclick=guard(()=>dlb(b.dataset.bk)));
   $('#hx').onclick=guard(async()=>{const r=await api('history_export');csv('usage-history.csv',[['time_utc','panel_id','username','reseller','used_bytes']].concat(r.rows.map(x=>[new Date(x.ts*1000).toISOString(),x.panel_id||'',x.username,x.reseller||'',x.used])))});
   $('#sn').onclick=guard(async()=>{const r=await api('snapshot_now');toast('ثبت شد: '+fn(r.n)+' اکانت');vSet()});

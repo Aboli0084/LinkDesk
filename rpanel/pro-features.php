@@ -490,3 +490,95 @@ function handle_reseller_api(): void {
         fail('متد API پشتیبانی نمی‌شود. متدهای مجاز: me, info, create, trial, renew, add_gb, revoke', 404);
     }
 }
+
+
+function migration_plan(array $m,string $from,string $to,string $name,string $new): array {
+    require_permission($m,'accounts');
+    require_permission($m,'create');
+    actor_sale_check($m,'user_create');
+    if ($from===$to) fail('سرور مقصد باید متفاوت باشد.');
+    validate_account_name($name);
+    validate_account_name($new);
+    assert_access($m,$name,$from);
+    check_pending_renewal($name,$from);
+    $cur=checked_remote($name,$from);
+    $id=(int)($cur['id']??0);
+    $rid=acct_rid($name,$from);
+    $r=$rid?reseller_row($rid):null;
+    if ($id<=0 || ($cur['username']??'')!==$name) fail('شناسهٔ حساب مبدأ تأیید نشد.',409);
+    if ($rid) {
+        $row=owned_rows($rid,$from)[acct_key($from,$name)]??null;
+        if (!$row || !account_identity_matches($row,$cur)) fail('ابتدا تخصیص مبدأ را تأیید کنید.',409);
+    }
+    require_unheld($id,$from);
+    if (($cur['status']??'')!=='active' || !empty($cur['next_plan'])) fail('فقط اشتراک فعال و بدون پلن بعدی قابل انتقال است.',409);
+    $limit=(int)($cur['data_limit']??0);
+    $remaining=$limit-(int)($cur['used_traffic']??0);
+    $expiry=exp_ts($cur['expire']??null);
+    if ($remaining<=0 || !$expiry || $expiry<=time()) fail('حجم و زمان باقی‌مانده باید مثبت و محدود باشند.',409);
+    if (acct_rid($new,$to)) fail('این نام در مقصد به همکاری تخصیص دارد.',409);
+    [$code,$existing]=pg_try('GET',ubase($new),null,$to);
+    if ($code!==404) fail($code===200?'این نام در مقصد وجود دارد.':'آزاد بودن نام مقصد تأیید نشد.',409);
+    $groups=pg_ok('GET','/api/groups/simple',null,$to);
+    $ids=array_map('intval',array_column($groups['groups']??$groups,'id'));
+    if ($m['role']==='reseller') $ids=array_values(array_intersect(reseller_allowed_groups($r,$to),$ids));
+    if (empty($ids[0])) fail('گروه مجاز در سرور مقصد موجود نیست.',403);
+    $gb=$remaining/1073741824;
+    if ($r && $m['role']==='reseller' && (float)$r['max_gb']>0) {
+        $q=db()->prepare('SELECT COALESCE(SUM(gb),0) FROM accounts WHERE reseller_id=? AND NOT (panel_id=? AND username=?)');
+        $q->execute([$rid,$from,$name]);
+        if ((float)$q->fetchColumn()+$gb>(float)$r['max_gb']) fail('سقف حجم همکار برای انتقال کافی نیست.',409);
+    }
+    $diff=$r?(int)round($gb*max(0,reseller_price_gb($r,$to)-reseller_price_gb($r,$from))):0;
+    if ($m['role']==='reseller' && $r['debt_cap']!==null && $diff>0 && net_debt($rid)+$diff>(int)$r['debt_cap']) fail('مانده از سقف بدهی عبور می‌کند.',409);
+    [$sysCode,$system]=pg_try('GET','/api/system',null,$to);
+    $load=$sysCode===200 && isset($system['cpu_usage']) ? 'پردازندهٔ مقصد '.round((float)$system['cpu_usage']).'٪' : 'بار سرور نامشخص';
+    $plan=['from'=>$from,'to'=>$to,'name'=>$name,'new'=>$new,'id'=>$id,'rid'=>$rid,'group'=>$ids[0],
+        'remaining'=>$remaining,'expire'=>$expiry,'diff'=>$diff];
+    $plan['version']=hash('sha256',json_encode($plan));
+    $plan['status']=$load;
+    return $plan;
+}
+
+function migrate_subscription(array $m,array $plan,bool $deleteOld): array {
+    $from=$plan['from']; $to=$plan['to']; $name=$plan['name']; $new=$plan['new'];
+    $rid=$plan['rid']; $id=$plan['id']; $remaining=$plan['remaining'];
+    $cur=checked_remote($name,$from);
+    $deleteOld=$deleteOld && has_permission($m,'delete');
+    $target=scoped_user_path($m,$name,$from);
+    $body=['username'=>$new,'status'=>'active','data_limit'=>$remaining,
+        'expire'=>gmdate('Y-m-d\\TH:i:s\\Z',$plan['expire']),'group_ids'=>[$plan['group']],
+        'note'=>mb_substr((string)($cur['note']??''),0,500),'data_limit_reset_strategy'=>'no_reset'];
+    if (isset($cur['hwid_limit'])) $body['hwid_limit']=(int)$cur['hwid_limit'];
+    audit_start(actor($m),$rid,'user_migrate',$name,audit_state($cur),['destination'=>$to,'username'=>$new],$from);
+    $created=create_upstream_account($body,$to);
+    invalidate_users_cache($to);
+    $dest=pg_ok('GET',ubase($new),null,$to);
+    $newId=(int)($dest['id']??0);
+    if ($newId<=0 || ($dest['username']??'')!==$new || (isset($created['id']) && (int)$created['id']!==$newId)
+        || (int)($dest['data_limit']??0)!==$remaining || exp_ts($dest['expire']??null)!==$plan['expire']
+        || ($dest['status']??'')!=='active') {
+        fail('حساب مقصد ایجاد شد ولی مشخصات آن تأیید نشد. مبدأ را دست نزنید و مقصد را بررسی کنید.',409);
+    }
+    $GLOBALS['control_audit_after']=['destination'=>$to,'username'=>$new,'id'=>$newId,'data_limit'=>$remaining,'expire'=>$plan['expire']];
+    [$code,$changed]=pg_try($deleteOld?'DELETE':'PUT',$target,$deleteOld?null:['status'=>'disabled'],$from);
+    invalidate_users_cache($from);
+    [$verify,$source]=pg_try('GET',ubase($name),null,$from);
+    $closed=$deleteOld ? $verify===404 : $verify===200 && (int)($source['id']??0)===$id && ($source['status']??'')==='disabled';
+    if ($code<200 || $code>=300 || !$closed) {
+        fail('مقصد ایجاد شد اما بسته‌شدن مبدأ تأیید نشد. هر دو سرور را بررسی کنید. انتقال را تکرار نکنید.',409);
+    }
+    $contact=get_customer_contact($from,$name);
+    $p=db();
+    $p->beginTransaction();
+    if ($deleteOld) $p->prepare('DELETE FROM accounts WHERE panel_id=? AND username=?')->execute([$from,$name]);
+    if ($rid) {
+        $p->prepare('INSERT INTO accounts(panel_id,username,reseller_id,gb,created,remote_id,is_trial) VALUES(?,?,?,?,?,?,0)')
+            ->execute([$to,$new,$rid,$remaining/1073741824,time(),$newId]);
+        if ($plan['diff']>0) add_event($rid,$new,'add_gb',0,0,$plan['diff'],$to);
+    }
+    save_customer_contact($to,$new,$contact['customer_name'],$contact['customer_phone'],$contact['customer_telegram']);
+    logAct(actor($m),'انتقال سرور',$name.' · '.panel_cfg($from)['name'].' ← '.panel_cfg($to)['name']);
+    $p->commit();
+    return ['user'=>norm_user($dest,[],$to),'panel_id'=>$to,'diff_amount'=>$plan['diff']];
+}

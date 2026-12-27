@@ -24,6 +24,7 @@ switch ($act) {
         $claim->execute(['ثبت مالی برای همکار #'.$rid,$auditId,$rid]);
         if ($claim->rowCount()!==1) fail('این عملیات قبلاً ثبت شده است.',409);
         add_event($rid,$name,'add_gb',$gb,0,$amount,$pid);
+        $p->prepare('UPDATE events SET audit_id=? WHERE id=?')->execute([$auditId,(int)$p->lastInsertId()]);
         logAct($A,'ثبت مبلغ جاافتاده',panel_cfg($pid)['name'].' · '.$name.' · #'.$auditId.' · '.$amount);
         $p->commit();
         ok(['balance_after'=>net_debt($rid)]);
@@ -86,6 +87,22 @@ switch ($act) {
         ok();
     }
 
+    case 'sale_dispute': {
+        require_permission($m,'finance');
+        $id=valid_int($in['id']??0,1,PHP_INT_MAX,'سند');
+        $note=mb_substr(trim((string)($in['note']??'')),0,400);
+        if ($note==='') fail('توضیح را وارد کنید.');
+        if ($m['role']==='owner') {
+            $q=db()->prepare("UPDATE sale_disputes SET reply=? WHERE event_id=? AND reseller_id=? AND reply=''");
+            $q->execute([$note,$id,(int)($in['reseller_id']??0)]);
+        } else {
+            $q=db()->prepare("INSERT OR IGNORE INTO sale_disputes(event_id,reseller_id,note,ts)
+                SELECT id,reseller_id,?,? FROM events WHERE id=? AND reseller_id=? AND type IN ('create','renew','add_gb','replace_volume')");
+            $q->execute([$note,time(),$id,(int)$m['id']]);
+        }
+        if ($q->rowCount()!==1) fail('سند یافت نشد یا قبلاً رسیدگی شده است.',409);
+        ok();
+    }
     case 'statement': {
         require_permission($m,'finance');
         $rid = $m['role'] === 'owner' ? (int)($in['reseller_id'] ?? 0) : (int)$m['id'];

@@ -298,45 +298,65 @@ function downloadDeliveryCard(u,subUrl,brandTitle){
 
 /* ───── 1-Click Smart Migration (Tunnel <-> Direct) ───── */
 function migrateAccountModal(account){
-  const fromPid=account.panel_id||DEFAULT_PANEL;
-  const targets=PANELS.filter(p=>p.id!==fromPid&&(ME.role==='owner'||p.can_create));
-  if(!targets.length)return toast('سرور مقصد دیگری برای انتقال فعال نیست.','err');
-  let toPid=targets[0].id;
-  const remGb=account.limit>0?Math.max(1,+((account.limit-account.used)/1073741824).toFixed(2)):30;
-
-  openM(`<form id="migForm"><div class="panel-heading"><h3>${ic('server')} انتقال هوشمند بین سرورها</h3><button type="button" class="btn s" onclick="closeM()" aria-label="بستن">${ic('x')}</button></div>
-    <p class="sub" style="margin-top:0">اشتراک <b dir="ltr">${esc(account.username)}</b> از <b>${esc(panelLabel(fromPid))}</b> به سرور مقصد منتقل می‌شود و حجم و زمان باقی‌مانده حفظ می‌گردد.</p>
-    <label>سرور مقصد</label>
-    <select id="migTarget">${targets.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select>
-    <label for="migNewName">نام کاربری در سرور مقصد</label>
-    <input id="migNewName" class="ltr" value="${esc(account.username)}" required>
-    <div class="live-quote-box" id="migQuote"></div>
-    ${(ME.role==='owner'||can('delete'))?'<label class="check-inline" style="margin-top:10px"><input type="checkbox" id="migDel"> حذف کامل اکانت قبلی از سرور مبدأ (در غیر این صورت فقط غیرفعال می‌شود)</label>':''}
-    <p id="migErr" class="form-error" role="alert"></p>
-    <div class="form-actions"><button class="btn p lg" style="flex:1" id="migGo">انجام انتقال سرور</button><button type="button" class="btn" onclick="closeM()">انصراف</button></div></form>`);
-
-  const upd=()=>{
-    toPid=$('#migTarget').value;
-    const oldP=unitPriceFor(fromPid)||0,newP=unitPriceFor(toPid)||0;
-    const diff=ME.role==='reseller'&&can('finance')&&newP>oldP?Math.round(remGb*(newP-oldP)):0;
-    $('#migQuote').innerHTML=`
-      <div class="live-quote-row"><span>حجم انتقالی</span><b>${gbn(remGb)}</b></div>
-      <div class="live-quote-row"><span>مسیر انتقال</span><b>${esc(panelLabel(fromPid))} ← ${esc(panelLabel(toPid))}</b></div>
-      ${diff>0?`<div class="live-quote-row total"><span>مابه‌التفاوت تعرفه</span><b>${money(diff)}</b></div>`:'<div class="live-quote-row"><span>هزینه انتقال</span><span class="fixed-30-pill">رایگان</span></div>'}`;
-  };
-  $('#migTarget').onchange=upd;upd();
-
-  $('#migForm').onsubmit=async e=>{
-    e.preventDefault();
-    const btn=$('#migGo'),err=$('#migErr');
-    btn.disabled=true;err.textContent='';
+  const items=Array.isArray(account)?account:[account];
+  const targets=PANELS.filter(p=>items.every(u=>u.panel_id!==p.id)&&(ME.role==='owner'||p.can_create));
+  if(!targets.length)return toast('سرور مقصد مشترک دیگری برای انتقال فعال نیست.','err');
+  const batch=items.length>1;
+  openM(`<form id="migForm"><div class="panel-heading"><h3>انتقال ${fn(items.length)} اشتراک</h3><button type="button" class="btn s" onclick="closeM()">بستن</button></div>
+    <label>سرور مقصد</label><select id="migTarget">${targets.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select>
+    ${batch?'':`<label>نام کاربری مقصد</label><input id="migNewName" class="ltr" required value="${esc(items[0].username)}">`}
+    <p class="sub">حجم و تاریخ باقی‌مانده منتقل می‌شوند. پس از تأیید مقصد، مبدأ غیرفعال می‌شود.</p>
+    ${!batch&&can('delete')?'<label class="check-inline"><input type="checkbox" id="migDel"> حذف مبدأ پس از تأیید مقصد</label>':''}
+    <div id="migQuote"></div><p id="migErr" class="form-error" role="alert"></p>
+    <div class="form-actions"><button class="btn p" id="migGo">بررسی انتقال</button><button type="button" class="btn" onclick="closeM()">انصراف</button></div></form>`);
+  const form=$('#migForm'),btn=$('#migGo'),box=$('#migQuote');
+  let plans=[];
+  const reset=()=>{plans=[];box.textContent='';btn.textContent='بررسی انتقال'};
+  $('#migTarget').onchange=reset;
+  if(!batch)$('#migNewName').oninput=reset;
+  if($('#migDel'))$('#migDel').onchange=reset;
+  form.onsubmit=async e=>{
+    e.preventDefault();btn.disabled=true;$('#migErr').textContent='';
+    const target=$('#migTarget').value;
+    $('#migTarget').disabled=true;
+    if(!batch)$('#migNewName').disabled=true;
+    if($('#migDel'))$('#migDel').disabled=true;
     try{
-      const r=await api('user_migrate',{from_panel_id:fromPid,to_panel_id:toPid,username:account.username,new_username:$('#migNewName').value.trim(),delete_old:!!$('#migDel')?.checked});
-      closeM();
-      toast('اشتراک با موفقیت به '+panelLabel(toPid)+' منتقل شد');
-      showAccount(r.user.username,r.panel_id||toPid);
-    }catch(ex){err.textContent=ex.message}
-    finally{btn.disabled=false}
+      if(!plans.length){
+        const names=new Set();
+        for(const u of items){
+          const newName=batch?u.username:$('#migNewName').value.trim();
+          if(names.has(newName))throw new Error('نام تکراری در مقصد. این حساب‌ها را جداگانه منتقل کنید.');
+          names.add(newName);
+          const data={from_panel_id:u.panel_id,to_panel_id:target,username:u.username,new_username:newName,delete_old:!!$('#migDel')?.checked};
+          const {plan}=await api('migration_preview',data);
+          plans.push({...data,quote_version:plan.version});
+          box.insertAdjacentHTML('beforeend',`<p><bdi>${esc(u.username)}</bdi> · ${esc(panelLabel(u.panel_id))} · ${gb(plan.remaining)} · ${jts(plan.expire)} · ${money(plan.diff)} · ${esc(plan.status||'بار سرور نامشخص')}</p>`);
+        }
+        btn.textContent='تأیید و انتقال';
+      }else{
+        if(!confirm('انتقال به '+panelLabel(target)+' و '+(plans[0].delete_old?'حذف':'غیرفعال شدن')+' حساب‌های مبدأ تأیید شود؟'))return;
+        const batchPlans=plans;plans=[];
+        box.textContent='';
+        for(const job of batchPlans){
+          try{
+            await api('user_migrate',job);
+            box.insertAdjacentHTML('beforeend',`<p>${esc(job.username)} · منتقل شد</p>`);
+          }catch(ex){box.insertAdjacentHTML('beforeend',`<p class="form-error">${esc(job.username)} · ${esc(ex.message)}</p>`)}
+        }
+        form.onsubmit=e=>e.preventDefault();
+        btn.textContent='بستن و به‌روزرسانی';btn.type='button';
+        btn.onclick=()=>{closeM();render()};
+      }
+    }catch(ex){reset();$('#migErr').textContent=ex.message}
+    finally{
+      btn.disabled=false;
+      if(btn.type==='submit'){
+        $('#migTarget').disabled=false;
+        if(!batch)$('#migNewName').disabled=false;
+        if($('#migDel'))$('#migDel').disabled=false;
+      }
+    }
   };
 }
 
@@ -639,14 +659,19 @@ function triggerRestoreBackup(){
   inp.onchange=guard(async()=>{
     const file=inp.files?.[0];if(!file)return;
     if(file.size>25*1024*1024)throw new Error('حجم فایل حداکثر ۲۵ مگابایت است.');
-    if(!confirm('آیا مطمئنید فایل «'+file.name+'» جایگزین دیتابیس فعلی شود؟ (یک نسخه امن از دیتابیس فعلی قبل از جایگزینی ذخیره می‌شود)'))return;
+
     const b64=await new Promise((res,rej)=>{
       const rd=new FileReader();
       rd.onload=()=>res(String(rd.result).split(',',2)[1]||'');
       rd.onerror=()=>rej(new Error('خواندن فایل ممکن نشد.'));
       rd.readAsDataURL(file);
     });
-    await api('backup_restore',{data:b64});
+    const p=await api('backup_preview',{data:b64});
+    const c=p.counts;
+    if(!confirm(['پشتیبان سالم است · '+file.name,'آخرین رویداد مالی: '+(p.last_event?jts(p.last_event):'ندارد'),
+      fn(c.accounts)+' حساب · '+fn(c.resellers)+' همکار · '+fn(c.payments)+' پرداخت · '+fn(c.events)+' رویداد',
+      'دیتابیس فعلی با این نسخه جایگزین شود؟'].join('\n')))return;
+    await api('backup_restore',{data:b64,hash:p.hash});
     toast('پشتیبان با موفقیت بازیابی شد! در حال بارگذاری مجدد…');
     setTimeout(()=>location.reload(),900);
   });
