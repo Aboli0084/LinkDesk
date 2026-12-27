@@ -347,8 +347,8 @@ function accountActions(el,u,j,owner,run){
     if(!partner&&u.missing_topups?.length)assign.insertAdjacentHTML('beforeend','<p class="sub">برای بررسی مبلغ افزایش حجم قبلی، ابتدا همکار را انتخاب و ذخیره کنید.</p>');
     if(partner&&u.missing_topups?.length){
       const rate=unitPriceFor(u.panel_id,partner);
-      assign.insertAdjacentHTML('beforeend',`<details class="more"><summary>بررسی افزایش حجم‌های بدون همکار</summary>
-        <p class="sub">فقط اگر مبلغ قبلاً ثبت نشده، مورد درست را با تعرفه فعلی تأیید کنید. حجم دوباره اضافه نمی‌شود.</p>
+      assign.insertAdjacentHTML('beforeend',`<details class="more"><summary>بررسی افزایش حجم‌های بدون سند مالی</summary>
+        <p class="sub">فقط اگر افزایش حجم فروش بوده و مبلغ قبلاً ثبت نشده، مورد درست را با تعرفه فعلی تأیید کنید. حجم دوباره اضافه نمی‌شود.</p>
         ${u.missing_topups.map((x,i)=>`<p>${jts(x.ts)} · ${gbn(x.gb)} · ${money(Math.round(x.gb*rate))} <button class="btn s" data-book="${i}">ثبت فقط مبلغ</button></p>`).join('')}</details>`);
       assign.querySelectorAll('[data-book]').forEach(b=>{
         const item=u.missing_topups[+b.dataset.book],amount=Math.round(item.gb*rate);

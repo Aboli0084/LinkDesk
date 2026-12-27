@@ -22,7 +22,7 @@
 <script src="assets/qrcode.min.js" defer></script>
 <script src="business-ui.js?v=22"></script>
 <script src="account-guide.js?v=22"></script>
-<script src="account-ui.js?v=23"></script>
+<script src="account-ui.js?v=24"></script>
 <script src="control-ui.js?v=22"></script>
 <script src="pro-ui.js?v=22"></script>
 <script>

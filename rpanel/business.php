@@ -59,12 +59,13 @@ function add_payment(int $rid, int $amount, string $ref, string $note): int {
     return (int)$p->lastInsertId();
 }
 
-function missing_topups(string $pid,string $name,int $remoteId): array {
+function missing_topups(string $pid,string $name,int $remoteId,int $rid): array {
     if ($remoteId <= 0) return [];
-    $q=db()->prepare("SELECT id,ts,before_values,after_values FROM control_audit
-        WHERE panel_id=? AND target=? AND action='user_edit' AND reseller_id=0
+    $q=db()->prepare("SELECT id,ts,reseller_id,before_values,after_values FROM control_audit
+        WHERE panel_id=? AND target=? AND action='user_edit' AND reseller_id IN (0,?)
         AND state='done' AND detail='' ORDER BY id DESC LIMIT 50");
-    $q->execute([$pid,$name]);
+    $q->execute([$pid,$name,$rid]);
+    $booked=db()->prepare("SELECT 1 FROM events WHERE panel_id=? AND username=? AND reseller_id=? AND type='add_gb' AND ts BETWEEN ? AND ? LIMIT 1");
     $rows=[];
     foreach ($q as $row) {
         $before=json_decode($row['before_values'],true);
@@ -72,7 +73,10 @@ function missing_topups(string $pid,string $name,int $remoteId): array {
         if ((int)($before['id']??0)!==$remoteId || (int)($after['id']??0)!==$remoteId) continue;
         $delta=(int)($after['data_limit']??0)-(int)($before['data_limit']??0);
         if ($delta>0 && isset($before['data_limit'])) {
-            $rows[]=['id'=>(int)$row['id'],'ts'=>(int)$row['ts'],'gb'=>$delta/1073741824];
+            $ts=(int)$row['ts'];
+            $booked->execute([$pid,$name,$rid,$ts-60,$ts+60]);
+            if ($booked->fetchColumn()) continue;
+            $rows[]=['id'=>(int)$row['id'],'ts'=>$ts,'gb'=>$delta/1073741824];
         }
     }
     return $rows;

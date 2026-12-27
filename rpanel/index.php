@@ -1507,7 +1507,7 @@ if (isset($_GET['api'])) {
                 $details['stored_id']=(int)$local['remote_id'];
                 $details['assignment_permissions']=reseller_permissions(reseller_row($details['reseller_id']));
             }
-            $details['missing_topups'] = missing_topups($pid,$name,(int)($d['id']??0));
+            $details['missing_topups'] = missing_topups($pid,$name,(int)($d['id']??0),$details['reseller_id']);
         }
         $details['hwid_limit']=$d['hwid_limit']??null;
         $details['device_limit_editable']=$m['role']==='owner'||(default_device_limit()===null&&has_permission($m,'device_limit'));
