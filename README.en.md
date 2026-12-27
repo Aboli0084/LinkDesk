@@ -20,7 +20,11 @@ For existing installations, back up your data and configuration, then extract th
 
 Owners can preview reseller account visibility and open individual accounts with their own permissions. Batch migrations check destination names and groups before moving active, finite subscriptions. The source is disabled only after the destination is verified. Review incomplete operations under Operations.
 
-Statements show balances before and after each entry, recorded rates for new sales, and dispute replies. Download the private configuration and database separately before upgrading. The schema upgrade from 11 to 12 creates a checked SQLite backup.
+Statements show balances before and after each entry, recorded rates for new sales, and dispute replies. Download the private configuration and database separately before upgrading. The schema upgrade from 11 or 12 to 13 creates a checked SQLite backup.
+
+## Request reconciliation
+
+Open Operations → Discrepancies to compare the previous value, requested value and current server state across all panels. Unreachable or mismatched identities remain unverified. Only eligible, confirmed unapplied top-ups can be retried. Missing charges can be booked without another quota change. The original intent is recorded starting with this release.
 
 ## Installation
 

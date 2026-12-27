@@ -44,14 +44,14 @@ function policy_output(array $d, int $http): void {
     } catch(Throwable $e) { error_log('rpanel: operation outcome needs reconciliation'); }
 }
 
-function audit_start(string $actor, int $rid, string $action, string $name, array $before, array $intended=[], ?string $pid=null): void {
+function audit_start(string $actor, int $rid, string $action, string $name, array $before, array $intended=[], ?string $pid=null, ?int $amount=null): void {
     $p=db();
     $panel = ($pid !== null && $pid !== '' && $pid !== 'all') ? valid_panel_id($pid) : default_panel_id();
     $enc=fn($v)=>json_encode($v,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
-    $p->prepare('INSERT INTO control_audit(ts,actor,reseller_id,action,target,before_values,after_values,panel_id) VALUES(?,?,?,?,?,?,?,?)')
-        ->execute([time(),$actor,$rid,$action,$name,$enc($before),$enc($intended),$panel]);
+    $p->prepare('INSERT INTO control_audit(ts,actor,reseller_id,action,target,before_values,after_values,panel_id,requested_values,expected_amount) VALUES(?,?,?,?,?,?,?,?,?,?)')
+        ->execute([time(),$actor,$rid,$action,$name,$enc($before),'{}',$panel,$enc($intended),$amount]);
     $GLOBALS['control_audit_id']=(int)$p->lastInsertId();
-    $GLOBALS['control_audit_after']=$intended;
+    $GLOBALS['control_audit_after']=[];
 }
 
 function audit_state(array $u): array {

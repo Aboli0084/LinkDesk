@@ -369,7 +369,9 @@ function handle_reseller_api(): void {
         ];
         $deviceLimit = default_device_limit();
         if ($deviceLimit !== null) $body['hwid_limit'] = $deviceLimit;
+        audit_start(actor($m),(int)$r['id'],'user_create',$name,[],audit_state($body),$pid,$amount);
         $d = create_upstream_account($body, $pid);
+        $d=verify_sale_state($pid,$name,$body,(int)($d['id']??0));
         invalidate_users_cache($pid);
         db()->beginTransaction();
         db()->prepare('INSERT OR REPLACE INTO accounts(panel_id,username,reseller_id,gb,created,remote_id,is_trial) VALUES(?,?,?,?,?,?,0)')
@@ -413,7 +415,9 @@ function handle_reseller_api(): void {
         ];
         $deviceLimit = default_device_limit();
         if ($deviceLimit !== null) $body['hwid_limit'] = $deviceLimit;
+        audit_start(actor($m),(int)$r['id'],'user_trial_create',$name,[],audit_state($body),$pid,0);
         $d = create_upstream_account($body, $pid);
+        $d=verify_sale_state($pid,$name,$body,(int)($d['id']??0));
         invalidate_users_cache($pid);
         db()->beginTransaction();
         db()->prepare('INSERT OR REPLACE INTO accounts(panel_id,username,reseller_id,gb,created,remote_id,is_trial) VALUES(?,?,?,?,?,?,1)')
@@ -453,7 +457,9 @@ function handle_reseller_api(): void {
         $price = reseller_price_gb($r, $pid);
         $amount = (int)round($addGb * $price);
         $debit = volume_debit($r, gb2b($addGb));
+        audit_start(actor($m),(int)$r['id'],'user_edit',$name,audit_state($cur),audit_state($body+array_intersect_key($cur,array_flip(['expire']))),$pid,$amount);
         $updated = pg_ok('PUT', scoped_user_path($m, $name, $pid), $body, $pid);
+        $updated=verify_sale_state($pid,$name,$body,(int)($cur['id']??0));
         invalidate_users_cache($pid);
         db()->beginTransaction();
         db()->prepare('UPDATE accounts SET gb=gb+? WHERE panel_id=? AND username=?')->execute([$addGb, $pid, $name]);
@@ -550,7 +556,10 @@ function migrate_subscription(array $m,array $plan,bool $deleteOld): array {
         'expire'=>gmdate('Y-m-d\\TH:i:s\\Z',$plan['expire']),'group_ids'=>[$plan['group']],
         'note'=>mb_substr((string)($cur['note']??''),0,500),'data_limit_reset_strategy'=>'no_reset'];
     if (isset($cur['hwid_limit'])) $body['hwid_limit']=(int)$cur['hwid_limit'];
-    audit_start(actor($m),$rid,'user_migrate',$name,audit_state($cur),['destination'=>$to,'username'=>$new],$from);
+    audit_start(actor($m),$rid,'user_migrate',$name,audit_state($cur),[
+        'destination'=>$to,'username'=>$new,'data_limit'=>$remaining,'expire'=>$plan['expire'],
+        'status'=>$deleteOld?'deleted':'disabled'
+    ],$from,$plan['diff']);
     $created=create_upstream_account($body,$to);
     invalidate_users_cache($to);
     $dest=pg_ok('GET',ubase($new),null,$to);

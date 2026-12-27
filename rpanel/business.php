@@ -61,9 +61,9 @@ function add_payment(int $rid, int $amount, string $ref, string $note): int {
 
 function missing_topups(string $pid,string $name,int $remoteId,int $rid): array {
     if ($remoteId <= 0) return [];
-    $q=db()->prepare("SELECT id,ts,reseller_id,before_values,after_values FROM control_audit
+    $q=db()->prepare("SELECT id,ts,reseller_id,before_values,after_values,expected_amount FROM control_audit
         WHERE panel_id=? AND target=? AND action='user_edit' AND reseller_id IN (0,?)
-        AND state='done' AND detail='' ORDER BY id DESC LIMIT 50");
+        AND state='done' AND detail='' AND checked_at=0 ORDER BY id DESC LIMIT 50");
     $q->execute([$pid,$name,$rid]);
     $booked=db()->prepare("SELECT 1 FROM events WHERE panel_id=? AND username=? AND reseller_id=? AND type='add_gb' AND (audit_id=? OR (audit_id IS NULL AND ts BETWEEN ? AND ?)) LIMIT 1");
     $rows=[];
@@ -76,7 +76,7 @@ function missing_topups(string $pid,string $name,int $remoteId,int $rid): array 
             $ts=(int)$row['ts'];
             $booked->execute([$pid,$name,$rid,(int)$row['id'],$ts-60,$ts+60]);
             if ($booked->fetchColumn()) continue;
-            $rows[]=['id'=>(int)$row['id'],'ts'=>$ts,'gb'=>$delta/1073741824];
+            $rows[]=['id'=>(int)$row['id'],'ts'=>$ts,'gb'=>$delta/1073741824,'amount'=>(int)$row['expected_amount']>0?(int)$row['expected_amount']:null];
         }
     }
     return $rows;
@@ -87,9 +87,11 @@ function verify_sale_state(string $pid,string $name,array $expected,int $id): ar
     $remote=pg_ok('GET',ubase($name),null,$pid);
     $GLOBALS['control_audit_after']=audit_state($remote);
     if (($remote['username']??'')!==$name || ($id>0 && (int)($remote['id']??0)!==$id)
+        || (isset($expected['status']) && ($remote['status']??'')!==$expected['status'])
+        || (isset($expected['used_traffic']) && (int)($remote['used_traffic']??-1)!==(int)$expected['used_traffic'])
         || (isset($expected['data_limit']) && (int)($remote['data_limit']??-1)!==(int)$expected['data_limit'])
         || (array_key_exists('expire',$expected) && exp_ts($expected['expire'])!==exp_ts($remote['expire']??null))) {
-        fail('حجم، شناسه یا تاریخ سرور تأیید نشد. عملیات را تکرار نکنید و بخش مغایرت‌ها را بررسی کنید.',409);
+        fail('نتیجهٔ درخواست در سرور تأیید نشد. عملیات را تکرار نکنید و بخش مغایرت‌ها را بررسی کنید.',409);
     }
     return $remote;
 }
@@ -218,7 +220,7 @@ function renew_account(array $m, array $in, string $actor): array {
         ['mode'=>$mode,'days'=>$days,'prior_volume'=>(int)($cur['data_limit']??0),'prior_expire'=>exp_ts($cur['expire']??null)],$pid);
     $target=scoped_user_path($m,$name,$pid);
     audit_start($actor,$rid,'user_renew',$name,audit_state($cur),
-        ['data_limit'=>$limit??($cur['data_limit']??null),'expire'=>$expire??($cur['expire']??null),'used_traffic'=>$limit===null?($cur['used_traffic']??null):0],$pid);
+        ['data_limit'=>$limit??($cur['data_limit']??null),'expire'=>$expire??($cur['expire']??null),'used_traffic'=>$limit===null?($cur['used_traffic']??null):0],$pid,$amount);
     $job = ['id'=>$id,'reseller_id'=>$rid,'actor'=>$actor,'username'=>$name,'ts'=>time(),
         'target_limit'=>$limit,'target_expire'=>$expire,'days'=>$days,
         'amount'=>$amount,'debit'=>$debit,'state'=>'prepared','panel_id'=>$pid];
@@ -259,11 +261,159 @@ function renew_account(array $m, array $in, string $actor): array {
     return ['request_id'=>$id];
 }
 
+function comparison_target(string $pid,string $name,array $remote,int $id): array {
+    static $details=[];
+    $key=acct_key($pid,$name);
+    if (!isset(panels_map()[$pid]) || !empty($GLOBALS['PANEL_ERRORS'][$pid])) return [null,true];
+    $user=$remote[$key]??null;
+    if (!$user || ($id && empty($user['id']))) {
+        if (!isset($details[$key])) $details[$key]=pg_try('GET',ubase($name),null,$pid);
+        [$code,$data]=$details[$key];
+        if ($code===404 && !$user) return [null,false];
+        if ($code!==200 || ($data['username']??'')!==$name) return [null,true];
+        $user=$data;
+    }
+    if ($id && (int)($user['id']??0)!==$id) return [null,true];
+    return [$user,false];
+}
+
+function compare_requests(string $fp,array $remote): array {
+    $sql="SELECT a.id,a.ts,a.action,a.target,a.panel_id,a.detail,a.state,a.reseller_id,a.before_values,
+        a.requested_values,a.after_values,a.expected_amount,a.checked_at,
+        (SELECT SUM(e.amount) FROM events e WHERE e.audit_id=a.id AND e.reseller_id=a.reseller_id) AS booked
+        FROM control_audit a WHERE a.action IN ('user_create','user_trial_create','user_edit','user_renew',
+        'user_reset','user_delete','user_migrate','service_hold','service_release')
+        AND (a.requested_values IS NOT NULL OR a.state IN ('review','started'))";
+    $params=[];
+    if ($fp!=='all') {
+        $sql.=" AND (a.panel_id=? OR (a.action='user_migrate' AND json_extract(a.requested_values,'$.destination')=?))";
+        $params=[$fp,$fp];
+    }
+    $q=db()->prepare($sql.' ORDER BY a.id DESC');
+    $q->execute($params);
+    $rows=[];
+    $seen=[];
+    foreach ($q as $a) {
+        $pid=$a['panel_id'];
+        $key=acct_key($pid,$a['target']);
+        $before=json_decode($a['before_values'],true)?:[];
+        $want=json_decode($a['requested_values']??'',true)?:[];
+        $after=json_decode($a['after_values'],true)?:[];
+        $legacy=$a['requested_values']===null;
+        $amount=$a['expected_amount']===null?null:(int)$a['expected_amount'];
+        $booked=$a['booked']===null?null:(int)$a['booked'];
+        $moneyIssue=$amount>0 && $amount!==$booked;
+        $fields=[];
+        $unknown=false;
+        $different=0;
+        $matched=0;
+        $migration=$a['action']==='user_migrate';
+        $destination=$want['destination']??null;
+        $identity=(int)($before['id']??($migration?0:($after['id']??0)));
+        $target=$dest=null;
+        $offline=$destOffline=false;
+        $destKey=$destination?acct_key($destination,(string)($want['username']??'')):'';
+        $resolved=false;
+        $superseded=false;
+        foreach (['status','data_limit','expire','used_traffic'] as $field) {
+            if (!array_key_exists($field,$want)) continue;
+            $toDest=$migration && $field!=='status';
+            $scope=$toDest?$destKey:$key;
+            if (isset($seen[$scope][$field]) || isset($seen[$scope]['deleted'])) {
+                $superseded=true;
+                continue;
+            }
+            $seen[$scope][$field]=true;
+            if ($field==='status' && $want[$field]==='deleted') $seen[$scope]['deleted']=true;
+            if (!$resolved) {
+                [$target,$offline]=comparison_target($pid,$a['target'],$remote,$identity);
+                if ($migration && $destination) {
+                    [$dest,$destOffline]=comparison_target($destination,$want['username'],$remote,(int)($after['id']??0));
+                }
+                $resolved=true;
+            }
+            $current=$toDest?$dest:$target;
+            $unavailable=$toDest?$destOffline:$offline;
+            $actual=$current[$field]??null;
+            if (!$current && !$unavailable && $field==='status') $actual='deleted';
+            if ($field==='expire') {
+                $actual=exp_ts($actual);
+                $want[$field]=exp_ts($want[$field]);
+            }
+            $old=$before[$field]??null;
+            if ($field==='expire') $old=exp_ts($old);
+            $known=!$unavailable && (!$current || array_key_exists($field,$current));
+            $same=$known && ($field==='status'?$actual===$want[$field]:(int)$actual===(int)$want[$field] && ($current!==null));
+            if (!$known) $unknown=true;
+            elseif ($same && ($old!==$want[$field] || $toDest)) $matched++;
+            elseif (!$same) $different++;
+            $fields[]=['key'=>$field,'before'=>$old,'requested'=>$want[$field],'missing'=>!$current && $known,
+                'actual'=>$known?$actual:null,'known'=>$known,'match'=>$same,'destination'=>$toDest];
+        }
+        if ($a['checked_at'] || (!$legacy && !$fields && !$moneyIssue && $a['state']==='done')) continue;
+        if ($legacy) $result='legacy';
+        elseif ($unknown||$offline||$destOffline) $result='unknown';
+        elseif ($different) $result=$matched?'partial':'not_applied';
+        elseif ($moneyIssue) $result='billing';
+        elseif ($a['state']!=='done') $result='review';
+        else continue;
+        $rows[]=['id'=>(int)$a['id'],'ts'=>(int)$a['ts'],'action'=>$a['action'],'target'=>$a['target'],
+            'panel_id'=>$pid,'destination'=>$destination,'new_name'=>$want['username']??null,
+            'result'=>$result,'detail'=>$a['detail'],'fields'=>$fields,'amount'=>$amount,'booked'=>$booked,
+            'reseller_id'=>(int)$a['reseller_id'],'superseded'=>$superseded,
+            'can_book'=>$result==='billing' && $a['action']==='user_edit' && !$superseded && $target
+                && $booked===null && (int)$a['reseller_id']>0 && $identity>0
+                && (int)($want['data_limit']??0)>(int)($before['data_limit']??0),
+            'can_retry'=>$result==='not_applied' && $a['action']==='user_edit' && !$superseded && (int)$a['reseller_id']>0
+                && $booked===null && $amount>0 && $identity>0 && $target
+                && (int)($before['data_limit']??0)===(int)($target['data_limit']??-1)
+                && (int)($want['data_limit']??0)>(int)($before['data_limit']??0)
+                && exp_ts($before['expire']??null)===exp_ts($want['expire']??null)
+                && exp_ts($target['expire']??null)===exp_ts($before['expire']??null)
+                && !isset($want['status']) && exp_ts($target['expire']??null)>time()];
+    }
+    return $rows;
+}
+
+function checked_topup(int $id,bool $retry): array {
+    $q=db()->prepare("SELECT * FROM control_audit WHERE id=? AND action='user_edit' AND checked_at=0 AND expected_amount>0");
+    $q->execute([$id]);
+    $a=$q->fetch();
+    if (!$a) fail('درخواست برای رسیدگی در دسترس نیست.',409);
+    $pid=valid_panel_id($a['panel_id']);
+    $name=$a['target'];
+    $rid=(int)$a['reseller_id'];
+    $before=json_decode($a['before_values'],true);
+    $want=json_decode($a['requested_values'],true);
+    $delta=(int)($want['data_limit']??0)-(int)($before['data_limit']??0);
+    $cur=checked_remote($name,$pid);
+    $q=db()->prepare("SELECT 1 FROM events WHERE audit_id=? UNION ALL
+        SELECT 1 FROM control_audit WHERE panel_id=? AND target=? AND id>? AND action IN
+        ('user_edit','user_create','user_trial_create','user_renew','user_migrate','user_delete','user_assign')");
+    $q->execute([$id,$pid,$name,$id]);
+    if ($q->fetchColumn() || $delta<=0 || !$rid || acct_rid($name,$pid)!==$rid
+        || (int)($before['id']??0)<=0 || (int)($cur['id']??0)!==(int)$before['id']
+        || ($cur['username']??'')!==$name || !isset($cur['data_limit'])
+        || (int)$cur['data_limit']!==(int)($retry?$before['data_limit']:$want['data_limit'])
+        || exp_ts($cur['expire']??null)!==exp_ts($want['expire']??null)
+        || ($retry && (isset($want['status']) || exp_ts($before['expire']??null)!==exp_ts($want['expire']??null)
+            || exp_ts($cur['expire']??null)<=time()))) {
+        fail('شرایط حساب تغییر کرده است. ابتدا مغایرت‌ها را دوباره بررسی کنید.',409);
+    }
+    $local=owned_rows($rid,$pid)[acct_key($pid,$name)]??null;
+    if (!$local || !account_identity_matches($local,$cur)) fail('تخصیص همکار باید تأیید شود.',409);
+    return ['panel_id'=>$pid,'username'=>$name,'reseller_id'=>$rid,'add_gb'=>$delta/1073741824,
+        'amount'=>(int)$a['expected_amount'],'audit_id'=>$id];
+}
+
 function sync_issues(?string $filterPanel = null): array {
     $fp = valid_panel_id($filterPanel ?? 'all', true);
     $remote = [];
-    foreach (fetch_all_users(true, $fp) as $u) {
-        $remote[acct_key((string)($u['panel_id'] ?? default_panel_id()), $u['username'])] = $u;
+    $servers=$fp==='all'?array_keys(panels_map()):[$fp];
+    foreach ($servers as $pid) {
+        foreach (fetch_panel_users($pid,true,false)??[] as $u) {
+            $remote[acct_key($pid,$u['username'])]=$u;
+        }
     }
     $pm = panels_map();
     $bad = [];
@@ -292,9 +442,8 @@ function sync_issues(?string $filterPanel = null): array {
         $j['remote_used'] = $u['used_traffic'] ?? null;
     }
     unset($j);
-    $q=db()->query("SELECT id,ts,action,target,panel_id,detail FROM control_audit WHERE state='review'
-        AND action IN ('user_create','user_edit','user_migrate','user_renew'){$jWhere} ORDER BY id DESC LIMIT 50");
-    return ['issues'=>$bad,'renewals'=>$jobs,'reviews'=>$q->fetchAll(),'panel_warnings'=>$GLOBALS['PANEL_ERRORS']??[]];
+    $reviews=compare_requests($fp,$remote);
+    return ['issues'=>$bad,'renewals'=>$jobs,'reviews'=>$reviews,'panel_warnings'=>$GLOBALS['PANEL_ERRORS']??[]];
 }
 
 function payment_reference(mixed $input): string {

@@ -90,15 +90,15 @@ function db(): PDO {
     try { $pdo->setAttribute(PDO::ATTR_EMULATE_PREPARES, false); } catch (Throwable) {}
     $pdo->exec('PRAGMA busy_timeout=8000');
     $pdo->exec('PRAGMA synchronous=NORMAL');
-    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() === 12) return $pdo;
+    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() === 13) return $pdo;
     $schemaLock = @fopen("$dir/schema.lock", 'c');
     $locked = $schemaLock && function_exists('flock') ? @flock($schemaLock, LOCK_EX) : false;
-    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() === 12) {
+    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() === 13) {
         if ($locked) @flock($schemaLock, LOCK_UN);
         if ($schemaLock) @fclose($schemaLock);
         return $pdo;
     }
-    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn()===11) {
+    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn()>=11 && (int)$pdo->query('PRAGMA user_version')->fetchColumn()<13) {
         $prior=backup_dir().'/pre-upgrade-'.gmdate('Y-m-d-His').'-'.bin2hex(random_bytes(4)).'.sqlite';
         $pdo->exec('VACUUM INTO '.$pdo->quote($prior));
         $check=new PDO('sqlite:'.$prior);
@@ -191,7 +191,12 @@ function db(): PDO {
     col_add($pdo,'events','audit_id','INTEGER');
     $pdo->exec("CREATE TABLE IF NOT EXISTS sale_disputes(event_id INTEGER PRIMARY KEY,reseller_id INTEGER NOT NULL,
         note TEXT NOT NULL,ts INTEGER NOT NULL,reply TEXT NOT NULL DEFAULT '')");
-    $pdo->exec('PRAGMA user_version=12');
+    col_add($pdo,'control_audit','requested_values','TEXT');
+    col_add($pdo,'control_audit','expected_amount','INTEGER');
+    col_add($pdo,'control_audit','checked_at','INTEGER NOT NULL DEFAULT 0');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS audit_target ON control_audit(panel_id,target,id)');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS events_audit ON events(audit_id,reseller_id)');
+    $pdo->exec('PRAGMA user_version=13');
     $pdo->exec('COMMIT');
     $GLOBALS['IN_DB_INIT'] = false;
     if ($locked) @flock($schemaLock, LOCK_UN);
@@ -1016,6 +1021,14 @@ if (isset($_GET['api'])) {
     $m = need_login(); csrf_check();
     $A = actor($m);
     if ($act !== 'logout') session_write_close();
+    if ($act==='retry_topup') {
+        need_owner();
+        lock_changes();
+        $retry=checked_topup(valid_int($in['id']??0,1,PHP_INT_MAX,'شماره درخواست'),true);
+        if ((int)($in['amount']??0)!==$retry['amount']) fail('مبلغ درخواست تغییر کرده است.',409);
+        $in=$retry;
+        $act='user_edit';
+    }
     if ($act==='sale_quote') {
         $action=$in['operation']??'';
         if (!in_array($action,SALES_ACTIONS,true) || !is_array($in['payload']??null)) fail('پیش‌نمایش نامعتبر است.');
@@ -1037,7 +1050,7 @@ if (isset($_GET['api'])) {
         if (!is_array($in)) fail('داده درخواست نامعتبر است.',409);
         if (empty($in['panel_id']) && !empty($req['panel_id'])) $in['panel_id'] = $req['panel_id'];
     }
-    if (empty($GLOBALS['sale_quote_mode']) && in_array($act, ['user_create','user_trial_create','user_migrate','user_contact_save','user_edit','book_missing_topup','sale_dispute','user_reset','user_revoke','user_delete','user_assign','reseller_save','reseller_delete','reseller_api_key','brand_save','user_renew','receipt_submit','receipt_review','payment_add','plan_save','plan_delete','sync_resolve','control_save','control_switch','approval_review','control_customer_batch','device_policy_save','broadcast_save','payment_card_save','ticket_create','ticket_reply','panel_save','panel_delete','stock_add','stock_settings','backup_restore'], true)) {
+    if (empty($GLOBALS['sale_quote_mode']) && in_array($act, ['user_create','user_trial_create','user_migrate','user_contact_save','user_edit','book_missing_topup','sale_dispute','user_reset','user_revoke','user_delete','user_assign','reseller_save','reseller_delete','reseller_api_key','brand_save','user_renew','receipt_submit','receipt_review','payment_add','plan_save','plan_delete','sync_resolve','audit_ack','audit_book','control_save','control_switch','approval_review','control_customer_batch','device_policy_save','broadcast_save','payment_card_save','ticket_create','ticket_reply','panel_save','panel_delete','stock_add','stock_settings','backup_restore'], true)) {
         lock_changes();
         if ($m['role'] === 'reseller' && !me()) fail('نیاز به ورود', 401);
     }
@@ -1304,7 +1317,7 @@ if (isset($_GET['api'])) {
         $debit = volume_debit($r, gb2b($gb));
         $amount=(int)round($gb*$price);
         exact_sale_gate($m,$r,$act,$in,$name,$gb,$amount,$debit,exp_ts($body['expire']),null,$intent,$pid);
-        audit_start($A,$rid,$act,$name,[],audit_state($body),$pid);
+        audit_start($A,$rid,$act,$name,[],audit_state($body),$pid,$amount);
         $d = create_upstream_account($body, $pid);
         if ($rid>0 && (int)($d['id']??0)<=0) {
             [$status,$remote]=pg_try('GET',ubase($name),null,$pid);
@@ -1362,6 +1375,7 @@ if (isset($_GET['api'])) {
             if ($addDays || isset($in['expire_date'])) fail('فقط یک روش افزایش زمان را انتخاب کنید.');
             $addDays = extension_days($in['extend_until'], $cur);
         }
+        if (isset($retry) && (int)round($addGb*$price)!==$retry['amount']) fail('تعرفه تغییر کرده است. درخواست تازه ثبت کنید.',409);
         if ($addGb > 0 && $r && (int)round($addGb*$price) <= 0) fail('تعرفه هر گیگ این همکار روی سرور انتخابی صفر است. ابتدا تعرفه را تنظیم کنید.',409);
         if ($owner && $rid && ($addGb > 0 || $addDays !== 0 || isset($in['set_gb']))) {
             $local = owned_rows($rid,$pid)[acct_key($pid,$name)] ?? null;
@@ -1457,11 +1471,11 @@ if (isset($_GET['api'])) {
               ['panel_id'=>$pid,'days'=>$auto30Applied?30:$addDays,'auto_30d'=>$auto30Applied,'prior_volume'=>(int)($cur['data_limit']??0),'prior_expire'=>exp_ts($cur['expire']??null)],$pid);
         } elseif (!empty($GLOBALS['sale_quote_mode'])) fail('حجم جدیدی برای برآورد وارد نشده است.');
         $target=scoped_user_path($m,$name,$pid);
-        audit_start($A,$rid,$act,$name,audit_state($cur),audit_state(array_replace($cur,$body)),$pid);
+        $expected=$body+array_intersect_key($cur,array_flip(['expire','data_limit']));
+        audit_start($A,$rid,$act,$name,audit_state($cur),audit_state($expected),$pid,(int)round($addGb*$price));
         $changed=pg_ok('PUT',$target,$body,$pid);
         $GLOBALS['control_audit_after']=audit_state(array_replace($cur,$body,$changed));
-        if ($addGb>0 || $addDays>0 || isset($in['set_gb']) || isset($in['expire_date'])) {
-            $expected=$body+array_intersect_key($cur,array_flip(['expire','data_limit']));
+        if ($addGb>0 || $addDays>0 || isset($in['set_gb']) || isset($in['expire_date']) || isset($body['status'])) {
             $changed=verify_sale_state($pid,$name,$expected,(int)($cur['id']??0));
         }
         invalidate_users_cache($pid);
@@ -1475,6 +1489,7 @@ if (isset($_GET['api'])) {
         }
         foreach ($evs as $e) add_event($rid, $name, $e[0], $e[1], $e[2], $e[3], $pid);
         volume_record($rid,-$debit,'افزایش حجم ' . $name);
+        if (isset($retry)) db()->prepare('UPDATE control_audit SET checked_at=? WHERE id=?')->execute([time(),$retry['audit_id']]);
         db()->commit();
         if ($addGb > 0) owner_stock_deduct($pid, $addGb, "افزایش حجم $name");
         logAct($A, 'ویرایش اکانت', panel_cfg($pid)['name'] . " · $name · " . implode('، ', $desc));
@@ -1493,9 +1508,11 @@ if (isset($_GET['api'])) {
         }
         $target=scoped_user_path($m,$name,$pid);
         $rid = acct_rid($name, $pid);
-        audit_start($A,$rid,$act,$name,audit_state(checked_remote($name,$pid)),[],$pid);
+        $prior=checked_remote($name,$pid);
+        audit_start($A,$rid,$act,$name,audit_state($prior),$act==='user_reset'?['used_traffic'=>0]:[],$pid);
         $after=pg_ok('POST',$target.($act==='user_reset'?'/reset':'/revoke_sub'),null,$pid);
         $GLOBALS['control_audit_after']=audit_state($after);
+        if ($act==='user_reset') verify_sale_state($pid,$name,['used_traffic'=>0],(int)($prior['id']??0));
         invalidate_users_cache($pid);
         if ($act === 'user_reset') add_event($rid, $name, 'reset', 0, 0, 0, $pid);
         else db()->prepare('DELETE FROM sub_tokens WHERE panel_id=? AND username=?')->execute([$pid, $name]);
@@ -1515,6 +1532,11 @@ if (isset($_GET['api'])) {
         audit_start($A,$rid,$act,$name,audit_state($prior),['status'=>'deleted'],$pid);
         pg_ok('DELETE',$target,null,$pid);
         invalidate_users_cache($pid);
+        [$check,$current]=pg_try('GET',ubase($name),null,$pid);
+        if ($check!==404) {
+            $GLOBALS['control_audit_after']=$check===200?audit_state($current):[];
+            fail('حذف در سرور تأیید نشد. وضعیت حساب را در مغایرت‌ها بررسی کنید.',409);
+        }
         db()->beginTransaction();
         add_event($rid, $name, 'delete', 0, 0, 0, $pid);
         db()->prepare('DELETE FROM accounts WHERE panel_id=? AND username=?')->execute([$pid, $name]);

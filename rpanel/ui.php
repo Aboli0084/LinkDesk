@@ -20,9 +20,9 @@
 <div id="app"><main class="plain-login"><div class="login-shell"><div class="card login-form"><h1>ورود به پنل</h1><p class="sub" role="status">در حال بررسی وضعیت ورود…</p><noscript>برای استفاده از پنل، جاوااسکریپت را فعال کنید.</noscript></div></div></main></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script src="assets/qrcode.min.js" defer></script>
-<script src="business-ui.js?v=25"></script>
+<script src="business-ui.js?v=26"></script>
 <script src="account-guide.js?v=22"></script>
-<script src="account-ui.js?v=25"></script>
+<script src="account-ui.js?v=26"></script>
 <script src="control-ui.js?v=25"></script>
 <script src="pro-ui.js?v=25"></script>
 <script>

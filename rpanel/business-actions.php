@@ -16,7 +16,7 @@ switch ($act) {
         $items=array_column(missing_topups($pid,$name,(int)$remote['id'],$rid),null,'id');
         if (!isset($items[$auditId])) fail('این عملیات قبلاً ثبت شده یا قابل بررسی نیست.',409);
         $gb=$items[$auditId]['gb'];
-        $amount=(int)round($gb*reseller_price_gb($r,$pid));
+        $amount=$items[$auditId]['amount']??(int)round($gb*reseller_price_gb($r,$pid));
         if ($amount<=0 || $amount!==(int)($in['amount']??0)) fail('مبلغ تغییر کرده است. دوباره بررسی کنید.',409);
         $p=db();
         $p->beginTransaction();
@@ -184,6 +184,37 @@ switch ($act) {
         need_owner();
         ok(sync_issues($in['panel_id'] ?? 'all'));
 
+    case 'audit_book': {
+        need_owner();
+        $id=valid_int($in['id']??0,1,PHP_INT_MAX,'شماره درخواست');
+        $sale=checked_topup($id,false);
+        if ($sale['amount']!==(int)($in['amount']??0)) fail('مبلغ درخواست تغییر کرده است.',409);
+        $p=db();
+        $p->beginTransaction();
+        $q=$p->prepare('UPDATE control_audit SET checked_at=? WHERE id=? AND checked_at=0');
+        $q->execute([time(),$id]);
+        if ($q->rowCount()!==1) fail('این درخواست قبلاً رسیدگی شده است.',409);
+        $rid=$sale['reseller_id'];
+        $name=$sale['username'];
+        $pid=$sale['panel_id'];
+        add_event($rid,$name,'add_gb',$sale['add_gb'],0,$sale['amount'],$pid);
+        $p->prepare('UPDATE events SET audit_id=? WHERE id=?')->execute([$id,(int)$p->lastInsertId()]);
+        logAct($A,'ثبت مبلغ جاافتاده','#'.$id.' · '.$name.' · '.$sale['amount']);
+        $p->commit();
+        ok(['balance_after'=>net_debt($rid)]);
+    }
+
+    case 'audit_ack': {
+        need_owner();
+        $id=valid_int($in['id']??0,1,PHP_INT_MAX,'شماره درخواست');
+        $q=db()->prepare("UPDATE control_audit SET checked_at=? WHERE id=? AND checked_at=0 AND action IN
+            ('user_create','user_trial_create','user_edit','user_renew','user_reset','user_delete','user_migrate','service_hold','service_release')");
+        $q->execute([time(),$id]);
+        if ($q->rowCount()!==1) fail('درخواست برای بررسی پیدا نشد.',409);
+        logAct($A,'بستن بررسی درخواست','#'.$id);
+        ok();
+    }
+
     case 'sync_resolve': {
         need_owner();
         $id = (string)($in['id'] ?? '');
@@ -195,6 +226,10 @@ switch ($act) {
         $pid = valid_panel_id($job['panel_id'] ?? null);
         if ($resolution === 'book') {
             $cur = pg_ok('GET',ubase($job['username']),null,$pid);
+            if ((int)$job['reseller_id']>0) {
+                $local=owned_rows((int)$job['reseller_id'],$pid)[acct_key($pid,$job['username'])]??null;
+                if (!$local || !account_identity_matches($local,$cur)) fail('شناسهٔ حساب برای ثبت تمدید تأیید نشد.',409);
+            }
             if ($job['target_limit'] !== null && (int)($cur['data_limit'] ?? 0) !== (int)$job['target_limit']) fail('حجم فعلی پنل مادر با تمدید مطابقت ندارد.',409);
             if ($job['target_expire'] !== null && exp_ts($cur['expire'] ?? null) !== (int)$job['target_expire']) fail('انقضای پنل مادر با تمدید مطابقت ندارد.',409);
             finish_renewal($job,$A);

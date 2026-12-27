@@ -57,7 +57,9 @@ switch ($act) {
         ];
         $deviceLimit = default_device_limit();
         if ($deviceLimit !== null) $body['hwid_limit'] = $deviceLimit;
+        audit_start($A,$rid,$act,$name,[],audit_state($body),$pid,0);
         $d = create_upstream_account($body, $pid);
+        $d=verify_sale_state($pid,$name,$body,(int)($d['id']??0));
         invalidate_users_cache($pid);
         if ($rid > 0) {
             db()->beginTransaction();

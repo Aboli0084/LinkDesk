@@ -355,10 +355,10 @@ function accountActions(el,u,j,owner,run){
     if(partner&&u.missing_topups?.length){
       const rate=unitPriceFor(u.panel_id,partner);
       assign.insertAdjacentHTML('beforeend',`<details class="more"><summary>بررسی افزایش حجم‌های بدون سند مالی</summary>
-        <p class="sub">فقط اگر افزایش حجم فروش بوده و مبلغ قبلاً ثبت نشده، مورد درست را با تعرفه فعلی تأیید کنید. حجم دوباره اضافه نمی‌شود.</p>
-        ${u.missing_topups.map((x,i)=>`<p>${jts(x.ts)} · ${gbn(x.gb)} · ${money(Math.round(x.gb*rate))} <button class="btn s" data-book="${i}">ثبت فقط مبلغ</button></p>`).join('')}</details>`);
+        <p class="sub">فقط اگر افزایش حجم فروش بوده و مبلغ قبلاً ثبت نشده، مبلغ ثبت‌شدهٔ سفارش یا در سوابق قدیمی تعرفهٔ فعلی را بررسی کنید. حجم دوباره اضافه نمی‌شود.</p>
+        ${u.missing_topups.map((x,i)=>`<p>${jts(x.ts)} · ${gbn(x.gb)} · ${money(x.amount??Math.round(x.gb*rate))} <button class="btn s" data-book="${i}">ثبت فقط مبلغ</button></p>`).join('')}</details>`);
       assign.querySelectorAll('[data-book]').forEach(b=>{
-        const item=u.missing_topups[+b.dataset.book],amount=Math.round(item.gb*rate);
+        const item=u.missing_topups[+b.dataset.book],amount=item.amount??Math.round(item.gb*rate);
         b.onclick=run('book_missing_topup',()=>({audit_id:item.id,reseller_id:+partner.id,amount}),'مبلغ در مانده همکار ثبت شد',
           'فقط '+money(amount)+' برای '+(partner.name||partner.username)+' ثبت شود؟\n'+u.username+' · '+u.panel_name+' · '+jts(item.ts)+'\nحجم و زمان تغییر نمی‌کنند.');
       });

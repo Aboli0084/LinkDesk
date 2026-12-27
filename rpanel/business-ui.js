@@ -252,21 +252,64 @@ async function vReceiptInbox(){
   });
 }
 
+function requestReview(x,i){
+  const labels={user_create:'ساخت اشتراک',user_trial_create:'ساخت تست',user_edit:'ویرایش اشتراک',user_renew:'تمدید',user_reset:'ریست مصرف',user_delete:'حذف',user_migrate:'انتقال',service_hold:'توقف',service_release:'فعال‌سازی'};
+  const states={not_applied:'اعمال نشده',partial:'بخشی اعمال شده',unknown:'نامشخص',billing:'مغایرت مالی',legacy:'سابقهٔ قدیمی',review:'نیازمند بررسی'};
+  const names={data_limit:'حجم',expire:'انقضا',status:'وضعیت',used_traffic:'مصرف'};
+  const display=(key,value)=>{
+    if(key==='expire')return value?jts(value):'بدون انقضا';
+    if(value==null)return '—';
+    if(key==='status')return esc(SL[value]||({deleted:'حذف شده'}[value])||value);
+    return value===0?'۰ گیگ':gb(value);
+  };
+  return `<section class="card">
+    <div class="panel-heading"><h3>${states[x.result]} · ${labels[x.action]} #${fn(x.id)}</h3><span class="sub">${jts(x.ts)}</span></div>
+    <p><bdi>${esc(x.target)}</bdi> · ${esc(panelLabel(x.panel_id))}${x.destination?' ← '+esc(panelLabel(x.destination))+' · '+esc(x.new_name):''}</p>
+    ${x.fields.length||x.amount>0?`<div class="tw"><table><thead><tr><th>مورد</th><th>قبل</th><th>درخواست</th><th>سرور</th></tr></thead><tbody>
+      ${x.fields.map(f=>`<tr><td>${names[f.key]}${f.destination?' مقصد':''}</td><td>${display(f.key,f.before)}</td>
+      <td>${display(f.key,f.requested)}</td><td class="${f.match?'bal pos':'bal neg'}">${f.missing&&f.key!=='status'?'حساب موجود نیست':f.known?display(f.key,f.actual):'نامشخص'}</td></tr>`).join('')}
+      ${x.amount>0?`<tr><td>مبلغ</td><td>—</td><td>${money(x.amount)}</td><td>${x.booked==null?'ثبت نشده':money(x.booked)}</td></tr>`:''}</tbody></table></div>`:''}
+    ${x.result==='legacy'?'<p class="sub">مقدار درخواست اصلی در این نسخه ذخیره نشده است.</p>':''}
+    ${x.superseded?'<p class="sub">بعضی مقادیر با درخواست‌های جدیدتر جایگزین شده‌اند.</p>':''}
+    ${x.detail?`<p class="sub">${esc(x.detail)}</p>`:''}
+    <div class="form-actions">
+    ${x.can_book?`<button type="button" class="btn p" data-review="audit_book" data-index="${i}">ثبت فقط مبلغ</button>`:''}
+    ${x.can_retry?`<button type="button" class="btn p" data-review="retry_topup" data-index="${i}">ارسال دوبارهٔ افزایش حجم</button>`:''}
+    <button type="button" class="btn s" data-review="audit_ack" data-index="${i}">بستن بررسی</button>
+    </div></section>`;
+}
+
 async function vSync(){
-  setTop('');const view=$('#view');view.innerHTML=sk(2);
-  const r=await api('sync_issues',{panel_id:ACTIVE_PANEL});if(!view.isConnected)return;
+  setTop('<button class="btn s" id="syncRefresh">بررسی دوبارهٔ همهٔ سرورها</button>');
+  $('#syncRefresh').onclick=guard(vSync);
+  const view=$('#view');view.innerHTML=sk(2);
+  const r=await api('sync_issues',{panel_id:'all'});if(!view.isConnected)return;
   const volume=b=>b==null?'—':gb(b);
   const date=t=>t?jts(t):'—';
   view.innerHTML=`${renderWarnings(r.panel_warnings)}
-  ${r.reviews?.length?`<section class="card"><h3>عملیات نیازمند بررسی</h3>
-    ${r.reviews.map(x=>`<p>#${fn(x.id)} · ${jts(x.ts)} · ${esc(panelLabel(x.panel_id))} · <bdi>${esc(x.target)}</bdi> · ${esc(x.detail)}</p>`).join('')}</section>`:''}
+  <section class="card"><h3>درخواست‌های نیازمند بررسی · ${fn(r.reviews.length)}</h3>
+    <p class="sub">همهٔ سرورها · ${jts(Math.floor(Date.now()/1000))} · مبلغ از صورت‌حساب لینکدیسک خوانده می‌شود.</p>
+    ${r.reviews.length?'':'<p>درخواست نیازمند بررسی پیدا نشد.</p>'}</section>
+  ${r.reviews.map(requestReview).join('')}
   <section class="card"><h3>تمدیدهای نیازمند بررسی</h3><div class="tw"><table><thead><tr><th>اکانت</th>${PANELS.length>1?'<th>سرور</th>':''}<th>علت</th><th>حجم هدف / فعلی</th><th>انقضای هدف / فعلی</th><th>مصرف فعلی</th><th>عملیات</th></tr></thead><tbody>
   ${r.renewals.map((x,i)=>`<tr><td dir="ltr" style="text-align:right"><strong>${esc(x.username)}</strong></td>${PANELS.length>1?`<td>${panelBadge(x.panel_id,x.panel_name)}</td>`:''}<td>${esc(x.reason||x.state)}</td><td>${volume(x.target_limit)} / ${volume(x.remote_limit)}</td><td>${date(x.target_expire)} / ${date(x.remote_expire)}</td><td>${volume(x.remote_used)}</td><td><button class="btn s p" data-sync-row="${i}">رسیدگی</button></td></tr>`).join('')||`<tr><td colspan="${PANELS.length>1?7:6}" class="empty">تمدید نیازمند بررسی وجود ندارد.</td></tr>`}</tbody></table></div></section>
   <section class="card"><h3>مغایرت اکانت‌ها با پنل مادر</h3><div class="tw"><table><thead><tr><th>اکانت</th>${PANELS.length>1?'<th>سرور</th>':''}<th>همکار</th><th>حجم ثبت محلی</th><th>وضعیت پنل مادر</th></tr></thead><tbody>${r.issues.map(x=>`<tr><td dir="ltr" style="text-align:right"><strong>${esc(x.username)}</strong></td>${PANELS.length>1?`<td>${panelBadge(x.panel_id,x.panel_name)}</td>`:''}<td>${esc(x.reseller)}</td><td>${gbn(x.gb)}</td><td>${x.kind==='missing'?'در پنل مادر پیدا نشد':x.kind==='identity'?'شناسه اکانت تغییر کرده است':gbn(x.remote_gb)}</td></tr>`).join('')||`<tr><td colspan="${PANELS.length>1?5:4}" class="empty">مغایرتی پیدا نشد.</td></tr>`}</tbody></table></div></section>`;
   hydrateTables(view);
+  view.querySelectorAll('[data-review]').forEach(b=>b.onclick=guard(async()=>{
+    const x=r.reviews[+b.dataset.index],action=b.dataset.review;
+    const msg=action==='audit_ack'?'فقط بررسی بسته شود؟ هیچ تغییری در حساب اعمال نمی‌شود.':
+      (action==='audit_book'?'فقط مبلغ ثبت شود؟':'درخواست افزایش حجم دوباره ارسال شود؟')+'\\n'+x.target+' · '+panelLabel(x.panel_id)+' · '+money(x.amount);
+    if(!confirm(msg))return;
+    b.disabled=true;
+    try{
+      await api(action,{id:x.id,amount:x.amount});
+      toast('رسیدگی ثبت شد');
+      await vSync();
+    }finally{b.disabled=false}
+  }));
   view.querySelectorAll('[data-sync-row]').forEach(b=>b.onclick=()=>{
     const x=r.renewals[+b.dataset.syncRow];
-    openM(`<form id="syncForm"><div class="panel-heading"><h3>رسیدگی به تمدید</h3><button type="button" class="btn s" onclick="closeM()" aria-label="بستن">${ic('x')}</button></div><p>وضعیت اشتراک <b dir="ltr">${esc(x.username)}</b> را در «${esc(x.panel_name||panelLabel(x.panel_id))}» بررسی کن.</p><label for="syncDecision">نتیجه</label><select id="syncDecision"><option value="book">ثبت سند پس از تأیید نتیجه</option><option value="dismiss">بستن بررسی بدون ثبت سند</option></select><label class="check-inline" style="margin-top:10px"><input type="checkbox" required> نتیجه را در پنل مادر بررسی کردم.</label><div class="form-actions"><button class="btn p">ثبت نتیجه</button><button type="button" class="btn" onclick="closeM()">انصراف</button></div></form>`);
+    openM(`<form id="syncForm"><div class="panel-heading"><h3>رسیدگی به تمدید</h3><button type="button" class="btn s" onclick="closeM()" aria-label="بستن">${ic('x')}</button></div><p>وضعیت اشتراک <b dir="ltr">${esc(x.username)}</b> را در «${esc(x.panel_name||panelLabel(x.panel_id))}» بررسی کن.</p><label for="syncDecision">نتیجه</label><select id="syncDecision"><option value="book">ثبت سند پس از تأیید نتیجه</option><option value="dismiss">بستن بررسی بدون ثبت سند</option></select><label class="check-inline" style="margin-top:10px"><input type="checkbox" required> مقادیر فعلی را با درخواست مقایسه کردم.</label><div class="form-actions"><button class="btn p">ثبت نتیجه</button><button type="button" class="btn" onclick="closeM()">انصراف</button></div></form>`);
     const f=$('#syncForm');f.onsubmit=guard(async e=>{e.preventDefault();const b=f.querySelector('button.p');b.disabled=true;try{await api('sync_resolve',{id:x.id,resolution:$('#syncDecision').value});closeM();toast('نتیجه ثبت شد');render()}finally{b.disabled=false}});
   });
 }
