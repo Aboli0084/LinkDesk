@@ -44,15 +44,20 @@ async function vUsers(force=false){
   if(result.trial_quota&&RB){RB.daily_trial_limit=result.trial_quota.limit;RB.trials_today=result.trial_quota.used}
   USERS=result.users;
   view.innerHTML=`${renderWarnings(result.panel_warnings)}
+   ${result.identity_warnings?'<p class="card">شناسهٔ '+fn(result.identity_warnings)+' حساب نیاز به بررسی مدیر دارد. از مدیر بخواهید تخصیص حساب را دوباره تأیید کند.</p>':''}
    <section class="card account-controls">
    <div class="account-search"><label for="q">جستجوی اکانت</label><div>${ic('srch')}<input id="q" placeholder="نام کاربری، اسم مشتری، شماره تماس یا همکار…" value="${esc(QS)}"></div></div>
    ${owner?`<div><label for="resFilter">همکار</label><select id="resFilter"><option value="">همه همکاران</option>${[...new Set(USERS.map(u=>u.owner).filter(Boolean))].sort().map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('')}</select></div>`:''}
    <div><label for="so">مرتب‌سازی</label><select id="so">${SORTS.map(([key,label])=>`<option value="${key}" ${SORT===key?'selected':''}>${label}</option>`).join('')}</select></div>
    <div class="account-view-tools"><div class="workspace-tabs" aria-label="نوع نمایش"><button type="button" data-layout="cards">کارت‌ها</button><button type="button" data-layout="list">فهرست</button></div><button class="btn s" id="ex">${ic('dl')} CSV</button></div>
    <div class="chips account-chips" id="chips"></div></section>
-   <div class="results-line sub"><span id="accountResult"></span></div><div id="ul"></div><div id="pager" class="pager"></div>`;
+   <div class="results-line sub"><span id="accountResult"></span><button class="btn s" id="clearAccountFilters" type="button">نمایش همهٔ حساب‌ها</button></div><div id="ul"></div><div id="pager" class="pager"></div>`;
   if($('#nu'))$('#nu').onclick=guard(newUser);
   const reset=()=>{ACCOUNT_PAGE=1;drawUsers()};
+  $('#clearAccountFilters').onclick=()=>{
+    QS='';FILT='all';RESELLER_FILTER='';ACCOUNT_PAGE=1;
+    setPanel(PANELS.length>1?'all':PANELS[0]?.id||DEFAULT_PANEL);
+  };
   $('#q').oninput=e=>{QS=e.target.value;reset()};
   $('#so').onchange=e=>{SORT=e.target.value;reset()};
   const rf=$('#resFilter');
@@ -89,6 +94,7 @@ function drawUsers(){
     return `<article class="card subscription-item">
     <div class="subscription-identity"><div class="subscription-mark" aria-hidden="true">${ic('users')}</div>
       <div><h2 dir="ltr">${esc(u.username)}</h2>
+        ${owner&&u.assignment_status&&u.assignment_status!=='verified'&&u.assignment_status!=='unassigned'?'<span class="badge disabled">تخصیص نیازمند بررسی</span>':''}
         <div class="subscription-meta-line">${panelBadge(u.panel_id,u.panel_name)}${u.is_trial?'<span class="badge on_hold">تست</span>':''}${u.customer_name||u.customer_phone?`<span class="tag">${esc(u.customer_name||'')}${u.customer_name&&u.customer_phone?' · ':''}<bdi dir="ltr">${esc(u.customer_phone||'')}</bdi></span>`:''}${u.note||owner?`<span class="sub">${esc(u.note||(owner?(u.owner||'بدون همکار'):''))}</span>`:''}</div>
       </div>
       <div class="subscription-status">${statusBadge(u)}</div>
@@ -134,6 +140,10 @@ async function vAccount(){
   if(can('volume')&&!RB?.sales_hold){
     $('#tact').insertAdjacentHTML('beforeend','<button class="btn" id="openTopup">'+ic('plus')+' افزایش حجم</button>');
     $('#openTopup').onclick=()=>addVolumeForm(d);
+  }
+  if(can('renew_time')&&!RB?.sales_hold){
+    $('#tact').insertAdjacentHTML('beforeend','<button class="btn" id="openExtend">'+ic('clock')+' افزایش زمان</button>');
+    $('#openExtend').onclick=()=>extendTimeForm(d);
   }
   if(!owner){
     $('#tact').insertAdjacentHTML('beforeend','<button class="btn" id="openAccTicket">'+ic('info')+' گزارش مشکل</button>');
@@ -273,7 +283,8 @@ function accountActions(el,u,j,owner,run){
       <p class="sub">تمدید دوره همیشه ۳۰ روزه است و مصرف را صفر می‌کند. افزایش حجم، به حجم فعلی اضافه می‌کند (و اگر اکانت بدون انقضا باشد، خودکار ۳۰ روزه می‌شود).</p>
       <div class="account-ops-btns">
         ${canRenew?`<button type="button" class="btn p" id="actRenewBtn">${ic('clock')} تمدید ۳۰ روزه</button>`:''}
-        ${editVolume?`<button type="button" class="btn" id="actTopupBtn">${ic('plus')} افزایش حجم</button>`:''}
+        ${can('renew_time')&&!RB?.sales_hold?'<button type="button" class="btn" id="actExtendBtn">افزایش زمان</button>':''}
+        ${editVolume?`<button type="button" class="btn" id="actTopupBtn" >${ic('plus')} افزایش حجم</button>`:''}
       </div></section>`:''}
     <section class="card"><h3>${ic('phone')} اطلاعات تماس مشتری (برای یادآوری تمدید)</h3>
       <div class="row"><div><label for="cName">نام و نام خانوادگی</label><input id="cName" maxlength="80" value="${esc(u.customer_name||'')}" placeholder="مثلاً علی رضایی"></div>
@@ -294,6 +305,7 @@ function accountActions(el,u,j,owner,run){
     </div>${!editStatus&&!reset&&!can('revoke')&&!can('delete')?'<p class="sub">عملیاتی برای این حساب فعال نیست.</p>':''}
     </section></div>`;
   if($('#actRenewBtn',el))$('#actRenewBtn',el).onclick=()=>renewForm(u);
+  if($('#actExtendBtn',el))$('#actExtendBtn',el).onclick=()=>extendTimeForm(u);
   if($('#actTopupBtn',el))$('#actTopupBtn',el).onclick=()=>addVolumeForm(u);
   if($('#migSrvBtn',el))$('#migSrvBtn',el).onclick=()=>migrateAccountModal(u);
   if($('#svContact',el))$('#svContact',el).onclick=guard(async e=>{
@@ -315,13 +327,45 @@ function accountActions(el,u,j,owner,run){
   api('resellers').then(({resellers})=>{
     if(!el.isConnected)return;
     assign.innerHTML=`<label for="as">همکار</label><div class="device-edit"><div><select id="as"><option value="0">بدون همکار</option>${resellers.filter(r=>!+r.archived||r.username===u.owner).map(r=>`<option value="${Number(r.id)}" ${r.username===u.owner?'selected':''}>${esc(r.name||r.username)}</option>`).join('')}</select><button class="btn" id="asb">ذخیره</button></div></div>`;
-    $('#asb',el).onclick=run('user_assign',()=>({reseller_id:+$('#as',el).value}),'تخصیص ذخیره شد');
+    const state={
+      verified:'شناسهٔ حساب تأیید شده است.',
+      changed_id:'شناسهٔ حساب در سرور تغییر کرده است. قبل از تخصیص دوباره، مالکیت حساب جدید را بررسی کنید.',
+      unverified:'شناسهٔ قبلی ثبت نشده و تاریخ ساخت برای تأیید کافی نیست. پس از بررسی مالکیت، تخصیص را ذخیره کنید.',
+      missing_id:'سرور شناسهٔ حساب را برنگرداند. اتصال و پاسخ API را بررسی کنید.'
+    };
+    if(u.reseller_id){
+      const access=u.assignment_permissions?.includes('accounts')?'مجوز مشاهدهٔ اکانت‌ها فعال است.':'مجوز مشاهدهٔ اکانت‌ها برای همکار غیرفعال است.';
+      assign.insertAdjacentHTML('afterbegin',`<p class="sub">${esc(u.panel_name)} · شناسهٔ ثبت‌شده ${u.stored_id?fn(u.stored_id):'ثبت نشده'} · شناسهٔ فعلی ${u.id?fn(u.id):'دریافت نشد'}<br>${state[u.assignment_status]||''}<br>${access}</p>`);
+    }
+    $('#asb',el).onclick=e=>{
+      const choice=$('#as',el);
+      const changed=u.assignment_status==='changed_id';
+      const msg='تخصیص '+u.username+' روی سرور '+u.panel_name+' به '+choice.selectedOptions[0].text+' تأیید شود؟'+(changed?'\nشناسهٔ قبلی '+u.stored_id+' با شناسهٔ جدید '+u.id+' جایگزین می‌شود.':'');
+      return run('user_assign',()=>({reseller_id:+choice.value,remote_id:+u.id,confirm_identity:changed}),'تخصیص ذخیره شد',msg)(e);
+    };
+    const partner=resellers.find(r=>+r.id===+u.reseller_id);
+    if(!partner&&u.missing_topups?.length)assign.insertAdjacentHTML('beforeend','<p class="sub">برای بررسی مبلغ افزایش حجم قبلی، ابتدا همکار را انتخاب و ذخیره کنید.</p>');
+    if(partner&&u.missing_topups?.length){
+      const rate=unitPriceFor(u.panel_id,partner);
+      assign.insertAdjacentHTML('beforeend',`<details class="more"><summary>بررسی افزایش حجم‌های بدون همکار</summary>
+        <p class="sub">فقط اگر مبلغ قبلاً ثبت نشده، مورد درست را با تعرفه فعلی تأیید کنید. حجم دوباره اضافه نمی‌شود.</p>
+        ${u.missing_topups.map((x,i)=>`<p>${jts(x.ts)} · ${gbn(x.gb)} · ${money(Math.round(x.gb*rate))} <button class="btn s" data-book="${i}">ثبت فقط مبلغ</button></p>`).join('')}</details>`);
+      assign.querySelectorAll('[data-book]').forEach(b=>{
+        const item=u.missing_topups[+b.dataset.book],amount=Math.round(item.gb*rate);
+        b.onclick=run('book_missing_topup',()=>({audit_id:item.id,reseller_id:+partner.id,amount}),'مبلغ در مانده همکار ثبت شد',
+          'فقط '+money(amount)+' برای '+(partner.name||partner.username)+' ثبت شود؟\n'+u.username+' · '+u.panel_name+' · '+jts(item.ts)+'\nحجم و زمان تغییر نمی‌کنند.');
+      });
+    }
   }).catch(e=>{if(el.isConnected)assign.textContent=e.message});
   $('#advOpen',el).onclick=()=>{
     const cycle={no_reset:'بدون ریست',day:'روزانه',week:'هفتگی',month:'ماهانه',year:'سالانه'};
-    $('#advForm',el).innerHTML=`<div class="row" style="margin-top:10px"><div><label for="advGb">حجم جدید (GB)</label><input id="advGb" min="0" step="any" type="number"></div><div><label for="advDate">تاریخ انقضا (میلادی)</label><input id="advDate" type="date"></div></div>
-     <label for="advReset">چرخه ریست</label><select id="advReset"><option value="">حفظ مقدار فعلی</option>${Object.entries(cycle).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select>
-     <div class="form-actions"><button class="btn p" id="advSave">ذخیره تنظیمات</button></div>`;
+    $('#advForm',el).innerHTML=`<div style="margin-top:10px">
+      <label for="advGb">حجم جدید (GB · اختیاری)</label><input id="advGb" min="0" step="any" type="number" placeholder="خالی = بدون تغییر">
+      <label>تاریخ انقضای جدید (شمسی)</label>
+      ${jalaliPickerHtml('advDate','',u.expire||'')}
+      <label for="advReset">چرخه ریست</label><select id="advReset"><option value="">حفظ مقدار فعلی</option>${Object.entries(cycle).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select>
+      <div class="form-actions"><button class="btn p" id="advSave">ذخیره تنظیمات</button></div></div>`;
+    bindJalaliPicker($('#advForm',el),'advDate');
     $('#advSave',el).onclick=run('user_edit',()=>{
       const p={};
       for(const [id,key] of [['advGb','set_gb'],['advDate','expire_date'],['advReset','reset_strategy']]){

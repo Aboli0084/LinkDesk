@@ -65,9 +65,9 @@ function control_settings(array $r): array {
         + ['permissions'=>reseller_permissions($r), 'panel_groups'=>reseller_panel_groups($r), 'panel_prices'=>reseller_panel_prices($r)];
 }
 
-function owned_rows(int $rid, ?string $filterPanel = null): array {
-    $where = ' WHERE reseller_id=?';
-    $args = [$rid];
+function owned_rows(?int $rid, ?string $filterPanel = null): array {
+    $where = $rid===null ? ' WHERE reseller_id>0' : ' WHERE reseller_id=?';
+    $args = $rid===null ? [] : [$rid];
     if ($filterPanel !== null && $filterPanel !== '' && $filterPanel !== 'all') {
         $where .= ' AND panel_id=?';
         $args[] = valid_panel_id($filterPanel);
@@ -88,6 +88,33 @@ function account_identity_matches(array $local,array $remote): bool {
     if ($recorded) return $recorded===$id;
     $created=exp_ts($remote['created_at']??null);
     return $created!==null && $created<=(int)$local['created'];
+}
+
+function account_identity_status(array $local,array $remote): string {
+    if ((int)($remote['id']??0)<=0) return 'missing_id';
+    if (account_identity_matches($local,$remote)) return 'verified';
+    return (int)$local['remote_id'] ? 'changed_id' : 'unverified';
+}
+
+function listed_account_status(array $local,array &$remote): string {
+    $status=account_identity_status($local,$remote);
+    if (!in_array($status,['missing_id','unverified'],true)) return $status;
+    $pid=(string)$local['panel_id'];
+    $name=(string)$local['username'];
+    $key=acct_key($pid,$name);
+    static $lookups=[];
+    if (!array_key_exists($key,$lookups)) {
+        [$code,$detail]=pg_try('GET',ubase($name),null,$pid);
+        $lookups[$key]=$code===200 && ($detail['username']??'')===$name ? $detail : null;
+    }
+    $detail=$lookups[$key];
+    if (!$detail) return $status;
+    $status=account_identity_status($local,$detail);
+    if ($status==='verified') {
+        $remote['id']=$detail['id'];
+        $remote['created_at']=$detail['created_at']??$remote['created_at']??null;
+    }
+    return $status;
 }
 
 function checked_remote(string $name, ?string $pid = null): array {
@@ -120,7 +147,7 @@ function net_debt(int $rid): int {
 function sale_payload(string $action,array $in): array {
     $keys=match($action){
         'user_create'=>['panel_id','username','gb','days','plan_id','group_ids','note','request_id','hwid_limit'],
-        'user_edit'=>['panel_id','username','add_gb','add_days','note','request_id'],
+        'user_edit'=>['panel_id','username','add_gb','add_days','extend_until','note','request_id'],
         'user_renew'=>['panel_id','username','mode','gb','days','request_id'],
     };
     $p=array_intersect_key($in,array_flip($keys));
@@ -144,6 +171,9 @@ function exact_sale_gate(array $m,?array $r,string $act,array $in,string $name,f
         'credit_after'=>($r['volume_mode']??'')==='prepaid'?max(0,volume_available($rid)-$debit):null,
         'expire'=>$expire,'requires_approval'=>!empty($reasons),'reasons'=>$reasons,'remote_id'=>$expectedAccountId,
         'intent'=>$intent];
+    if ($m['role']==='owner' && $act==='user_edit') {
+        $quote['reseller_name'] = $r ? ($r['name'] ?: $r['username']) : null;
+    }
     if (array_key_exists('hwid_limit',$intent)) $quote['hwid_limit']=$intent['hwid_limit'];
     $version=hash('sha256',json_encode([$panel,$act,$rid,$name,$gb,$amount,$quote['balance_after'],$quote['credit_after'],$reasons,$expectedAccountId,$intent],JSON_UNESCAPED_UNICODE));
     if (!empty($GLOBALS['sale_quote_mode'])) ok(['quote'=>public_quote($m,$quote)+['version'=>$version]]);

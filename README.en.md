@@ -10,6 +10,12 @@ Persian RTL dashboard for multi-server PasarGuard subscription and reseller mana
 - **Manage resellers** — Set access groups and per-GB prices for each reseller on each server.
 - **Track subscriptions** — Find accounts nearing expiry or their data cap. Share a mobile subscription page with a QR code.
 
+## Account visibility and time extensions
+
+Use Show all accounts to clear filters. Owners can check the server, reseller permissions and stored and current PasarGuard IDs in the account assignment section. Confirm ownership before assigning a replacement account. Time extensions preserve usage and quota, with a 30-day shortcut and a Persian calendar.
+
+For existing installations, back up your data and configuration, then extract the [upgrade package](https://github.com/Aboli0084/LinkDesk/releases/latest/download/LinkDesk-upgrade.zip) into the installation root.
+
 ## Installation
 
 1. Check for PHP 8.1+ with PDO SQLite, cURL, mbstring, OpenSSL and sessions. Use HTTPS and a writable directory with working file locks. The host must allow outbound HTTPS to your PasarGuard API.

@@ -59,6 +59,25 @@ function add_payment(int $rid, int $amount, string $ref, string $note): int {
     return (int)$p->lastInsertId();
 }
 
+function missing_topups(string $pid,string $name,int $remoteId): array {
+    if ($remoteId <= 0) return [];
+    $q=db()->prepare("SELECT id,ts,before_values,after_values FROM control_audit
+        WHERE panel_id=? AND target=? AND action='user_edit' AND reseller_id=0
+        AND state='done' AND detail='' ORDER BY id DESC LIMIT 50");
+    $q->execute([$pid,$name]);
+    $rows=[];
+    foreach ($q as $row) {
+        $before=json_decode($row['before_values'],true);
+        $after=json_decode($row['after_values'],true);
+        if ((int)($before['id']??0)!==$remoteId || (int)($after['id']??0)!==$remoteId) continue;
+        $delta=(int)($after['data_limit']??0)-(int)($before['data_limit']??0);
+        if ($delta>0 && isset($before['data_limit'])) {
+            $rows[]=['id'=>(int)$row['id'],'ts'=>(int)$row['ts'],'gb'=>$delta/1073741824];
+        }
+    }
+    return $rows;
+}
+
 function partner_statement(int $rid): array {
     $q = db()->prepare("SELECT ts,id,'sale' src,type,username,panel_id,gb,days,amount amount,'' ref,'' note
         FROM events WHERE reseller_id=? AND type IN ('create','renew','add_gb','replace_volume')
@@ -225,7 +244,7 @@ function sync_issues(?string $filterPanel = null): array {
         $u = $remote[acct_key($pid, $a['username'])] ?? null;
         $kind=match(true) {
             !$u=>'missing',
-            !account_identity_matches($a,$u)=>'identity',
+            listed_account_status($a,$u)!=='verified'=>'identity',
             abs(gb2b($a['gb'])-(int)($u['data_limit']??0))>1=>'volume',
             default=>null,
         };

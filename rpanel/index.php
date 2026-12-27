@@ -727,7 +727,7 @@ function reseller_detail(int $rid, int $days, ?string $filterPanel = null): arra
     foreach (fetch_all_users(false, $fp) as $u) {
         $pid = (string)($u['panel_id'] ?? default_panel_id());
         $k = acct_key($pid, $u['username']);
-        if (isset($names[$k]) && account_identity_matches($names[$k], $u)) $users[$k] = $u;
+        if (isset($names[$k]) && listed_account_status($names[$k], $u)==='verified') $users[$k] = $u;
     }
 
     $live = ['total' => 0, 'active' => 0, 'limited' => 0, 'expired' => 0, 'disabled' => 0, 'on_hold' => 0,
@@ -1016,7 +1016,7 @@ if (isset($_GET['api'])) {
         if (!is_array($in)) fail('داده درخواست نامعتبر است.',409);
         if (empty($in['panel_id']) && !empty($req['panel_id'])) $in['panel_id'] = $req['panel_id'];
     }
-    if (empty($GLOBALS['sale_quote_mode']) && in_array($act, ['user_create','user_trial_create','user_migrate','user_contact_save','user_edit','user_reset','user_revoke','user_delete','user_assign','reseller_save','reseller_delete','reseller_api_key','brand_save','user_renew','receipt_submit','receipt_review','payment_add','plan_save','plan_delete','sync_resolve','control_save','control_switch','approval_review','control_customer_batch','device_policy_save','broadcast_save','payment_card_save','ticket_create','ticket_reply','panel_save','panel_delete','stock_add','stock_settings','backup_restore'], true)) {
+    if (empty($GLOBALS['sale_quote_mode']) && in_array($act, ['user_create','user_trial_create','user_migrate','user_contact_save','user_edit','book_missing_topup','user_reset','user_revoke','user_delete','user_assign','reseller_save','reseller_delete','reseller_api_key','brand_save','user_renew','receipt_submit','receipt_review','payment_add','plan_save','plan_delete','sync_resolve','control_save','control_switch','approval_review','control_customer_batch','device_policy_save','broadcast_save','payment_card_save','ticket_create','ticket_reply','panel_save','panel_delete','stock_add','stock_settings','backup_restore'], true)) {
         lock_changes();
         if ($m['role'] === 'reseller' && !me()) fail('نیاز به ورود', 401);
     }
@@ -1136,24 +1136,42 @@ if (isset($_GET['api'])) {
         require_permission($m,'accounts');
         $isOwner=$m['role']==='owner';
         $fp = valid_panel_id($in['panel_id'] ?? 'all', true);
-        if (!$isOwner && $fp === 'all') {
-            $allowedPanels = reseller_allowed_panels(reseller_row((int)$m['id']));
-            if (count($allowedPanels) === 1) $fp = $allowedPanels[0];
-        }
+        $allowed=$isOwner ? array_keys(panels_map()) : reseller_allowed_panels(reseller_row((int)$m['id']));
+        if (!$isOwner && $fp==='all' && count($allowed)===1) $fp=$allowed[0];
         $own=own_map($isOwner?null:$m['id'], $fp);
-        $owned=$isOwner?[]:owned_rows((int)$m['id'], $fp);
+        $hiddenCount = 0;
+        $owned=owned_rows($isOwner?null:(int)$m['id'], $fp);
+        if (!$isOwner && $fp!=='all' && !in_array($fp,$allowed,true)) fail('این سرور در دسترس شما نیست.',403);
+        if (!$isOwner && $fp==='all') {
+            $remoteUsers=[];
+            foreach ($allowed as $panel) {
+                $part=fetch_panel_users($panel,!empty($in['refresh']),false);
+                if ($part!==null) $remoteUsers=array_merge($remoteUsers,$part);
+            }
+        } else {
+            $remoteUsers=fetch_all_users(!empty($in['refresh']),$fp);
+        }
         $trialKeys=[];
         foreach (db()->query('SELECT panel_id, username FROM accounts WHERE is_trial=1')->fetchAll() as $tr) {
             $trialKeys[acct_key((string)$tr['panel_id'], (string)$tr['username'])] = true;
         }
         $contacts = customer_contacts_map($fp);
         $rows=[];
-        foreach (fetch_all_users(!empty($in['refresh']), $fp) as $u) {
+        foreach ($remoteUsers as $u) {
             $pid = (string)($u['panel_id'] ?? default_panel_id());
             $k = acct_key($pid, $u['username']);
-            if (!$isOwner && (!isset($owned[$k]) || !account_identity_matches($owned[$k],$u))) continue;
+            if (!$isOwner && !isset($owned[$k])) continue;
+            $identity='unassigned';
+            if (isset($owned[$k])) {
+                $identity=listed_account_status($owned[$k],$u);
+                if (!$isOwner && $identity!=='verified') {
+                    $hiddenCount++;
+                    continue;
+                }
+            }
             $item = norm_user($u,$own,$pid) + ($contacts[$k] ?? ['customer_name'=>'','customer_phone'=>'','customer_telegram'=>'']);
             $item['is_trial'] = !empty($trialKeys[$k]);
+            if ($isOwner) $item['assignment_status']=$identity;
             $rows[]=$item;
         }
         $trialLeft = null;
@@ -1162,7 +1180,7 @@ if (isset($_GET['api'])) {
             $lim = max(0, (int)($rNow['daily_trial_limit'] ?? 3));
             $trialLeft = ['limit' => $lim, 'used' => reseller_trials_today((int)$m['id'])];
         }
-        ok(['users' => $rows, 'trial_quota' => $trialLeft, 'panel_warnings' => $GLOBALS['PANEL_ERRORS'] ?? []]);
+        ok(['users' => $rows, 'identity_warnings'=>$hiddenCount, 'trial_quota' => $trialLeft, 'panel_warnings' => $GLOBALS['PANEL_ERRORS'] ?? []]);
     }
 
     case 'user_name_check': {
@@ -1245,6 +1263,10 @@ if (isset($_GET['api'])) {
         exact_sale_gate($m,$r,$act,$in,$name,$gb,$amount,$debit,exp_ts($body['expire']),null,$intent,$pid);
         audit_start($A,$rid,$act,$name,[],audit_state($body),$pid);
         $d = create_upstream_account($body, $pid);
+        if ($rid>0 && (int)($d['id']??0)<=0) {
+            [$status,$remote]=pg_try('GET',ubase($name),null,$pid);
+            if ($status===200 && ($remote['username']??'')===$name) $d['id']=(int)($remote['id']??0);
+        }
         $GLOBALS['control_audit_after']=audit_state($d);
         invalidate_users_cache($pid);
         if ($rid > 0) {
@@ -1263,6 +1285,7 @@ if (isset($_GET['api'])) {
         $savedLimit=$d['hwid_limit']??null;
         $warning=$deviceLimit!==null && ($savedLimit===null || (int)$savedLimit!==$deviceLimit)
             ? 'اشتراک ساخته شد. پنل مادر سقف دستگاه درخواستی را تأیید نکرد. سقف را در جزئیات اشتراک بررسی کن.' : null;
+        if ($rid>0 && (int)($d['id']??0)<=0) $warning='اکانت و مبلغ ثبت شدند. شناسه از پنل مادر دریافت نشد؛ مدیر باید تخصیص را بررسی کند.';
         ok(['user' => norm_user($d, [], $pid) + ['hwid_limit'=>$savedLimit], 'warning'=>$warning]);
     }
 
@@ -1271,16 +1294,44 @@ if (isset($_GET['api'])) {
         $pid = resolve_account_panel($name, $in['panel_id'] ?? null, $m);
         $in['panel_id'] = $pid;
         assert_access($m, $name, $pid);
-        $rid = acct_rid($name, $pid); $r = $rid ? reseller_row($rid) : null;
+        $owner = $m['role'] === 'owner';
+        $rid = acct_rid($name, $pid);
+        $addGb = valid_gb($in['add_gb'] ?? 0, $owner);
+        if ($owner && $addGb > 0 && !$rid && !isset($in['reseller_id'])) {
+            fail('همکار را انتخاب کنید یا گزینهٔ حساب شخصی مدیر را بزنید.',409);
+        }
+        if ($owner && $addGb > 0 && $rid && isset($in['reseller_id']) && (int)$in['reseller_id'] !== $rid) {
+            fail('همکار این حساب تغییر کرده است. پرونده را دوباره باز کنید.',409);
+        }
+        $assignRid = ($owner && $addGb > 0 && !$rid) ? valid_int($in['reseller_id'],0,PHP_INT_MAX,'همکار') : 0;
+        if ($assignRid > 0) {
+            $ar = reseller_row($assignRid);
+            if ($ar['archived'] || !$ar['active']) fail('همکار انتخاب‌شده بایگانی شده است.');
+            $rid = $assignRid;
+        }
+        $r = $rid ? reseller_row($rid) : null;
         $price = reseller_price_gb($r, $pid);
         $cur = checked_remote($name, $pid);
         $body = []; $desc = []; $evs = [];
-        $owner = $m['role'] === 'owner';
-        $addGb = valid_gb($in['add_gb'] ?? 0, $owner);
-        $addDays = $owner ? valid_int($in['add_days'] ?? 0, -3650, 3650, 'تمدید') : 0;
-        if (!$owner && !empty($in['add_days'])) fail('تغییر زمان اشتراک به‌صورت خودکار ۳۰ روزه انجام می‌شود.');
+        $addDays = valid_int($in['add_days'] ?? 0, $owner ? -3650 : 0, 3650, 'تمدید');
+        if (isset($in['extend_until'])) {
+            if ($addDays || isset($in['expire_date'])) fail('فقط یک روش افزایش زمان را انتخاب کنید.');
+            $addDays = extension_days($in['extend_until'], $cur);
+        }
+        if ($addGb > 0 && $r && (int)round($addGb*$price) <= 0) fail('تعرفه هر گیگ این همکار روی سرور انتخابی صفر است. ابتدا تعرفه را تنظیم کنید.',409);
+        if ($owner && $rid && ($addGb > 0 || $addDays !== 0 || isset($in['set_gb']))) {
+            $local = owned_rows($rid,$pid)[acct_key($pid,$name)] ?? null;
+            if ($local && !account_identity_matches($local,$cur)) fail('ابتدا تخصیص حساب به همکار را در تنظیمات و عملیات تأیید کنید.',409);
+        }
+        if ($owner && $rid && isset($in['set_gb']) && gb2b(valid_gb($in['set_gb'])) > (int)($cur['data_limit']??0)) {
+            fail('برای افزایش سقف حساب همکار از دکمهٔ افزایش حجم استفاده کنید تا مبلغ در مانده ثبت شود.');
+        }
+        if ($assignRid && (int)($cur['id']??0)<=0) fail('شناسهٔ اکانت از سرور دریافت نشد.',502);
         if ($addGb!==0.0) require_permission($m,'volume');
-        if ($addDays!==0) require_permission($m,'renew_time');
+        if ($addDays!==0) {
+            require_permission($m,'renew_time');
+            if (!$owner && !empty($cur['next_plan'])) fail('ابتدا پلن بعدی را با مدیر بررسی کنید.',409);
+        }
         if (isset($in['status'])) require_permission($m,'status');
         if (isset($in['note'])) require_permission($m,'note');
         if (isset($in['status']) && $in['status']==='active') {
@@ -1320,6 +1371,7 @@ if (isset($_GET['api'])) {
             $e = exp_ts($cur['expire'] ?? null);
             $base = max($e ?? 0, time());
             $body['expire'] = gmdate('Y-m-d\TH:i:s\Z', $base + $addDays * 86400);
+            if ($addDays>0 && ($cur['status']??'')==='expired') $body['status']='active';
             $desc[] = "{$addDays} روز";
             $evs[] = ['renew', 0, $addDays, 0];
         }
@@ -1360,10 +1412,23 @@ if (isset($_GET['api'])) {
         $target=scoped_user_path($m,$name,$pid);
         audit_start($A,$rid,$act,$name,audit_state($cur),audit_state(array_replace($cur,$body)),$pid);
         $changed=pg_ok('PUT',$target,$body,$pid);
-        $GLOBALS['control_audit_after']=audit_state($changed?:array_replace($cur,$body));
+        $GLOBALS['control_audit_after']=audit_state(array_replace($cur,$body,$changed));
+        if ($addGb > 0 && !isset($changed['data_limit'])) {
+            $changed=pg_ok('GET',ubase($name),null,$pid);
+        }
+        if ($addGb > 0 && isset($changed['id']) && (int)$changed['id'] !== (int)($cur['id']??0)) {
+            fail('شناسهٔ اکانت تغییر کرده است. وضعیت پنل مادر را بررسی کنید.',409);
+        }
+        if ($addGb > 0 && (!isset($changed['data_limit']) || (int)$changed['data_limit'] !== $body['data_limit'])) {
+            fail('سقف حجم تأیید نشد. قبل از تکرار، وضعیت پنل مادر را بررسی کنید.',409);
+        }
         invalidate_users_cache($pid);
         db()->beginTransaction();
-        if ($allocated !== null && $rid) {
+        if ($assignRid > 0) {
+            $newGbVal = $allocated !== null ? $allocated : ((int)($cur['data_limit'] ?? 0) / 1073741824);
+            db()->prepare('INSERT OR REPLACE INTO accounts(panel_id,username,reseller_id,gb,created,remote_id,is_trial) VALUES(?,?,?,?,?,?,0)')
+                ->execute([$pid, $name, $assignRid, $newGbVal, time(), (int)($cur['id'] ?? 0)]);
+        } elseif ($allocated !== null && $rid) {
             db()->prepare('UPDATE accounts SET gb=? WHERE panel_id=? AND username=?')->execute([$allocated, $pid, $name]);
         }
         foreach ($evs as $e) add_event($rid, $name, $e[0], $e[1], $e[2], $e[3], $pid);
@@ -1371,7 +1436,7 @@ if (isset($_GET['api'])) {
         db()->commit();
         if ($addGb > 0) owner_stock_deduct($pid, $addGb, "افزایش حجم $name");
         logAct($A, 'ویرایش اکانت', panel_cfg($pid)['name'] . " · $name · " . implode('، ', $desc));
-        ok();
+        ok(['amount'=>(int)round($addGb*$price),'balance_after'=>$rid && has_permission($m,'finance') ? net_debt($rid) : null]);
     }
 
     case 'user_reset':
@@ -1434,6 +1499,16 @@ if (isset($_GET['api'])) {
         $assigned = $o->fetchColumn();
         $details = norm_user($d,$assigned?[acct_key($pid,$name)=>$assigned]:[],$pid) + get_customer_contact($pid, $name);
         $details += array_intersect_key($d, array_flip(['id','data_limit_reset_strategy','lifetime_used_traffic','edit_at','on_hold_expire_duration','on_hold_timeout','auto_delete_in_days']));
+        if ($m['role']==='owner') {
+            $details['reseller_id'] = acct_rid($name,$pid);
+            if ($details['reseller_id']) {
+                $local=owned_rows($details['reseller_id'],$pid)[acct_key($pid,$name)];
+                $details['assignment_status']=account_identity_status($local,$d);
+                $details['stored_id']=(int)$local['remote_id'];
+                $details['assignment_permissions']=reseller_permissions(reseller_row($details['reseller_id']));
+            }
+            $details['missing_topups'] = missing_topups($pid,$name,(int)($d['id']??0));
+        }
         $details['hwid_limit']=$d['hwid_limit']??null;
         $details['device_limit_editable']=$m['role']==='owner'||(default_device_limit()===null&&has_permission($m,'device_limit'));
         if (has_permission($m,'groups_view')) {
@@ -1561,10 +1636,23 @@ if (isset($_GET['api'])) {
         $rid = (int)($in['reseller_id'] ?? 0);
         $old=acct_rid($name, $pid);
         $remote=checked_remote($name, $pid);$id=(int)($remote['id']??0);
-        if ($id<=0) fail('شناسه اکانت از پنل مادر دریافت نشد.',502);
+        if ($id<=0 || ($remote['username']??'')!==$name) fail('شناسه اکانت از پنل مادر دریافت نشد.',502);
+        if (isset($in['remote_id']) && (int)$in['remote_id']!==$id) fail('شناسهٔ حساب تغییر کرده است. پرونده را دوباره باز کنید.',409);
         require_unheld($id, $pid);
         if ($rid<0 || ($rid>0 && reseller_row($rid)['archived'])) fail('همکار قابل تخصیص نیست.');
         audit_start($A,$rid?:$old,$act,$name,['reseller_id'=>$old],['reseller_id'=>$rid,'id'=>$id],$pid);
+        if ($rid>0 && $rid===$old) {
+            $row = owned_rows($rid,$pid)[acct_key($pid,$name)];
+            if ((int)$row['remote_id'] && (int)$row['remote_id']!==$id && empty($in['confirm_identity'])) {
+                fail('شناسهٔ حساب با رکورد قبلی متفاوت است. ابتدا تخصیص را دوباره تأیید کنید.',409);
+            }
+            if ((int)$row['remote_id'] === $id || !(int)$row['remote_id']) {
+                db()->prepare('UPDATE accounts SET remote_id=?,gb=? WHERE panel_id=? AND username=? AND reseller_id=?')
+                    ->execute([$id,(int)($remote['data_limit']??0)/1073741824,$pid,$name,$rid]);
+                logAct($A,'تأیید تخصیص حساب',panel_cfg($pid)['name'].' · '.$name.' · همکار #'.$rid);
+                ok();
+            }
+        }
         if ($rid===0) db()->prepare('DELETE FROM accounts WHERE panel_id=? AND username=?')->execute([$pid, $name]);
         else db()->prepare('INSERT OR REPLACE INTO accounts(panel_id,username,reseller_id,gb,created,remote_id) VALUES(?,?,?,?,?,?)')
             ->execute([$pid,$name,$rid,(int)($remote['data_limit']??0)/1073741824,time(),$id]);

@@ -653,3 +653,122 @@ function triggerRestoreBackup(){
   inp.click();
 }
 
+/* ───── Lightweight Persian Jalali Calendar Picker (تقویم شمسی + دکمه ۳۰ روزه) ───── */
+const J_MONTHS=['فروردین','اردیبهشت','خرداد','تیر','مرداد','شهریور','مهر','آبان','آذر','دی','بهمن','اسفند'];
+function g2j(gy,gm,gd){
+  const gdm=[0,31,59,90,120,151,181,212,243,273,304,334];
+  let jy=gy<=1600?0:979;gy-=gy<=1600?621:1600;
+  const gy2=gm>2?gy+1:gy;
+  let days=365*gy+Math.floor((gy2+3)/4)-Math.floor((gy2+99)/100)+Math.floor((gy2+399)/400)-80+gd+gdm[gm-1];
+  jy+=33*Math.floor(days/12053);days%=12053;
+  jy+=4*Math.floor(days/1461);days%=1461;
+  if(days>365){jy+=Math.floor((days-1)/365);days=(days-1)%365}
+  const jm=days<186?1+Math.floor(days/31):7+Math.floor((days-186)/30);
+  const jd=1+(days<186?days%31:(days-186)%30);
+  return [jy,jm,jd];
+}
+function j2g(jy,jm,jd){
+  let gy=jy<=979?621:1600;jy-=jy<=979?0:979;
+  let days=365*jy+Math.floor(jy/33)*8+Math.floor((jy%33+3)/4)+78+jd+(jm<7?(jm-1)*31:(jm-7)*30+186);
+  gy+=400*Math.floor(days/146097);days%=146097;
+  if(days>36524){gy+=100*Math.floor(--days/36524);days%=36524;if(days>=365)days++}
+  gy+=4*Math.floor(days/1461);days%=1461;
+  if(days>365){gy+=Math.floor((days-1)/365);days=(days-1)%365}
+  let gd=days+1;
+  const sal=[0,31,(gy%4===0&&gy%100!==0)||gy%400===0?29:28,31,30,31,30,31,31,30,31,30,31];
+  let gm=0;while(gm<13&&gd>sal[gm]){gd-=sal[gm];gm++}
+  return [gy,gm,gd];
+}
+function isoFromG(gy,gm,gd){return String(gy).padStart(4,'0')+'-'+String(gm).padStart(2,'0')+'-'+String(gd).padStart(2,'0')}
+function jLabelFromIso(iso){
+  if(!iso||!/^\d{4}-\d{2}-\d{2}$/.test(iso))return '';
+  const [gy,gm,gd]=iso.split('-').map(Number);
+  const [jy,jm,jd]=g2j(gy,gm,gd);
+  return `${fn(jd)} ${J_MONTHS[jm-1]} ${fn(jy)}`;
+}
+function jalaliDaysInMonth(jy,jm){
+  if(jm<=6)return 31;
+  if(jm<=11)return 30;
+  const [gy,gm,gd]=j2g(jy,12,30);
+  const [cy,cm,cd]=g2j(gy,gm,gd);
+  return cy===jy&&cm===12&&cd===30?30:29;
+}
+
+function jalaliPickerHtml(id,initialIso='',baseExpireIso=''){
+  return `<div class="jcal-wrap" data-jcal="${id}" data-base="${esc(baseExpireIso||'')}">
+    <input type="hidden" id="${id}" value="${esc(initialIso||'')}">
+    <div class="jcal-display-row">
+      <input type="text" class="jcal-show" readonly value="${esc(jLabelFromIso(initialIso))}" placeholder="انتخاب از تقویم شمسی یا دکمه ۳۰ روزه…">
+      <button type="button" class="btn s jcal-toggle">تقویم شمسی</button>
+    </div>
+    <div class="vol-presets" style="margin-top:6px">
+      <button type="button" class="vol-chip" data-jadd="30">+ ۳۰ روز</button>
+      <button type="button" class="vol-chip" data-jadd="60">+ ۶۰ روز</button>
+      <button type="button" class="vol-chip" data-jadd="90">+ ۹۰ روز</button>
+      <button type="button" class="vol-chip" data-jadd="7">+ ۷ روز</button>
+      <button type="button" class="vol-chip" data-jadd="0">پاک</button>
+    </div>
+    <div class="jcal-pop" hidden></div>
+  </div>`;
+}
+
+function bindJalaliPicker(root,id,onChange){
+  const wrap=root.querySelector(`[data-jcal="${id}"]`);
+  if(!wrap)return;
+  const hid=$('#'+id,wrap),show=$('.jcal-show',wrap),pop=$('.jcal-pop',wrap),tog=$('.jcal-toggle',wrap);
+  let [curY,curM]=g2j(...dateForField(Date.now()/1000).split('-').map(Number));
+  if(hid.value&&/^\d{4}-\d{2}-\d{2}$/.test(hid.value)){
+    const [gy,gm,gd]=hid.value.split('-').map(Number);
+    [curY,curM]=g2j(gy,gm,gd);
+  }
+  const setIso=iso=>{
+    hid.value=iso||'';
+    show.value=jLabelFromIso(iso);
+    wrap.querySelectorAll('[data-jadd]').forEach(b=>b.classList.remove('on'));
+    if(iso&&/^\d{4}-\d{2}-\d{2}$/.test(iso)){
+      const [gy,gm,gd]=iso.split('-').map(Number);
+      [curY,curM]=g2j(gy,gm,gd);
+    }
+    if(onChange)onChange(hid.value);
+  };
+  const draw=()=>{
+    const dim=jalaliDaysInMonth(curY,curM);
+    const [fgY,fgM,fgD]=j2g(curY,curM,1);
+    const firstWd=(new Date(fgY,fgM-1,fgD).getDay()+1)%7; // Saturday = 0
+    const selIso=hid.value;
+    let cells='';
+    for(let i=0;i<firstWd;i++)cells+='<span class="jcal-empty"></span>';
+    for(let d=1;d<=dim;d++){
+      const [gy,gm,gd]=j2g(curY,curM,d);
+      const iso=isoFromG(gy,gm,gd);
+      cells+=`<button type="button" class="jcal-day ${iso===selIso?'on':''}" data-jiso="${iso}">${fn(d)}</button>`;
+    }
+    pop.innerHTML=`<div class="jcal-head">
+      <button type="button" class="btn s" data-jnav="-1">ماه قبل</button>
+      <strong>${J_MONTHS[curM-1]} ${fn(curY)}</strong>
+      <button type="button" class="btn s" data-jnav="1">ماه بعد</button>
+    </div>
+    <div class="jcal-wds"><span>ش</span><span>ی</span><span>د</span><span>س</span><span>چ</span><span>پ</span><span>ج</span></div>
+    <div class="jcal-grid">${cells}</div>`;
+    pop.querySelectorAll('[data-jnav]').forEach(b=>b.onclick=()=>{
+      curM+=+b.dataset.jnav;
+      if(curM<1){curM=12;curY--}else if(curM>12){curM=1;curY++}
+      draw();
+    });
+    pop.querySelectorAll('[data-jiso]').forEach(b=>b.onclick=()=>{
+      setIso(b.dataset.jiso);pop.hidden=true;
+    });
+  };
+  tog.onclick=()=>{pop.hidden=!pop.hidden;if(!pop.hidden)draw()};
+  show.onclick=()=>{pop.hidden=!pop.hidden;if(!pop.hidden)draw()};
+  wrap.querySelectorAll('[data-jadd]').forEach(b=>b.onclick=()=>{
+    const days=+b.dataset.jadd;
+    if(!days){setIso('');pop.hidden=true;return}
+    const baseStr=wrap.dataset.base;
+    const baseMs=baseStr?Math.max(Date.now(),Date.parse(baseStr)||Date.now()):Date.now();
+    setIso(dateForField((baseMs+days*86400000)/1000));
+    b.classList.add('on');
+    pop.hidden=true;
+  });
+}
+

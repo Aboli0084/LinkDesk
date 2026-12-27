@@ -2,6 +2,33 @@
 declare(strict_types=1);
 
 switch ($act) {
+    case 'book_missing_topup': {
+        need_owner();
+        $pid=valid_panel_id($in['panel_id']??null);
+        $name=(string)($in['username']??'');
+        $auditId=valid_int($in['audit_id']??0,1,PHP_INT_MAX,'شماره عملیات');
+        $rid=acct_rid($name,$pid);
+        if (!$rid || $rid!==(int)($in['reseller_id']??0)) fail('ابتدا تخصیص حساب به همکار را بررسی کنید.',409);
+        $r=reseller_row($rid);
+        $remote=checked_remote($name,$pid);
+        $row=owned_rows($rid,$pid)[acct_key($pid,$name)]??null;
+        if (!$row || !account_identity_matches($row,$remote)) fail('شناسه حساب تغییر کرده است.',409);
+        $items=array_column(missing_topups($pid,$name,(int)$remote['id']),null,'id');
+        if (!isset($items[$auditId])) fail('این عملیات قبلاً ثبت شده یا قابل بررسی نیست.',409);
+        $gb=$items[$auditId]['gb'];
+        $amount=(int)round($gb*reseller_price_gb($r,$pid));
+        if ($amount<=0 || $amount!==(int)($in['amount']??0)) fail('مبلغ تغییر کرده است. دوباره بررسی کنید.',409);
+        $p=db();
+        $p->beginTransaction();
+        $claim=$p->prepare("UPDATE control_audit SET detail=? WHERE id=? AND detail='' AND reseller_id=0");
+        $claim->execute(['ثبت مالی برای همکار #'.$rid,$auditId]);
+        if ($claim->rowCount()!==1) fail('این عملیات قبلاً ثبت شده است.',409);
+        add_event($rid,$name,'add_gb',$gb,0,$amount,$pid);
+        logAct($A,'ثبت مبلغ جاافتاده',panel_cfg($pid)['name'].' · '.$name.' · #'.$auditId.' · '.$amount);
+        $p->commit();
+        ok(['balance_after'=>net_debt($rid)]);
+    }
+
     case 'user_renew':
         ok(renew_account($m,$in,$A));
 

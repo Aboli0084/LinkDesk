@@ -2349,6 +2349,67 @@ details.more summary { cursor: pointer; color: var(--mut); padding: 8px 0; font-
   }
 }
 
+/* ───────────── Persian Jalali Calendar Picker (v21) ───────────── */
+.jcal-display-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 7px;
+  align-items: center;
+}
+.jcal-show {
+  cursor: pointer;
+  font-weight: 650;
+}
+.jcal-pop {
+  margin-top: 8px;
+  background: var(--bg);
+  border: 1px solid var(--line2);
+  border-radius: 14px;
+  padding: 11px;
+  box-shadow: var(--shadow-md);
+}
+.jcal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+.jcal-head strong {
+  font-size: 13.5px;
+  color: var(--ac);
+}
+.jcal-wds, .jcal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  text-align: center;
+}
+.jcal-wds {
+  color: var(--mut);
+  font-size: 11px;
+  font-weight: 650;
+  margin-bottom: 5px;
+}
+.jcal-day {
+  border: 1px solid transparent;
+  background: var(--card2);
+  color: var(--tx);
+  border-radius: 8px;
+  padding: 6px 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.jcal-day:hover {
+  border-color: var(--ac);
+}
+.jcal-day.on {
+  background: var(--ac);
+  color: #04131a;
+  font-weight: 800;
+}
+
 /* Mobile More Menu Drawer Grid */
 .more-menu-grid {
   display: grid;

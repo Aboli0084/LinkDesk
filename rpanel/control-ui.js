@@ -9,8 +9,9 @@ async function confirmSale(action,payload){
   const confirmation=[
     saleActionLabels[action]+' · '+quote.username,
     ...(quote.panel_name?['سرور: '+quote.panel_name]:[]),
-    'حجم سفارش: '+gbn(quote.gb),
-    ...(quote.unit_price!=null&&ME?.role==='reseller'?['تعرفه هر گیگ ('+(quote.panel_name||'سرور')+'): '+money(quote.unit_price)]:[]),
+    ...(action==='user_edit'&&ME.role==='owner'&&quote.gb>0?['حساب مالی: '+(quote.reseller_name||'شخصی مدیر، بدون ثبت بدهی همکار')]:[]),
+    ...(action==='user_edit'&&quote.gb===0?['افزایش مدت: '+fn(quote.intent.days)+' روز، بدون تغییر حجم یا مصرف']:['حجم سفارش: '+gbn(quote.gb)]),
+    ...(quote.unit_price!=null&&quote.gb>0&&(ME?.role==='reseller'||quote.reseller_name)?['تعرفه هر گیگ ('+(quote.panel_name||'سرور')+'): '+money(quote.unit_price)]:[]),
     'مبلغ کل سفارش: '+money(quote.amount),
     ...(quote.hwid_limit==null?[]:['سقف دستگاه: '+(quote.hwid_limit===0?'بدون سقف اختصاصی':fn(quote.hwid_limit))]),
     ...(quote.expire?['انقضا: '+jts(quote.expire)]:[]),

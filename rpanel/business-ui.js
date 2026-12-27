@@ -39,7 +39,7 @@ function renewForm(account){
     $('#renewSubmit').textContent=`ثبت تمدید (${fn(dVal)} روزه · ${gbn(gbVal)})`;
     $('#renewLiveQuote').innerHTML=`
       <div class="live-quote-row"><span>وضعیت فعلی</span><b>${account.limit?gb(account.limit):'حجم نامحدود'} · ${jd(account.expire)}</b></div>
-      <div class="live-quote-row"><span>اعتبار پس از تمدید</span><span class="fixed-30-pill">${fn(dVal)} روز کامل + صفر شدن مصرف</span></div>
+      <div class="live-quote-row"><span>اعتبار پس از تمدید</span><span class="fixed-30-pill">${fn(dVal)} روز · ${jd(new Date(Date.now()+dVal*86400000))}</span></div>
       ${showMoney?`<div class="live-quote-row"><span>تعرفه سرور «${esc(pTitle)}»</span><b>هر گیگ ${money(up)}</b></div>
       <div class="live-quote-row total"><span>مبلغ قابل پرداخت</span><b>${money(gbVal*up)}</b></div>`:''}`;
   };
@@ -75,6 +75,7 @@ function addVolumeForm(account){
 
   openM(`<form id="topupForm"><div class="panel-heading"><h3>${ic('plus')} افزایش حجم اشتراک</h3><button type="button" class="btn s" onclick="closeM()" aria-label="بستن">${ic('x')}</button></div>
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px"><strong dir="ltr" style="font-size:16px">${esc(account.username)}</strong>${panelBadge(pid,pTitle)}</div>
+    ${owner?'<label for="topupPartner">ثبت مبلغ در حساب</label><select id="topupPartner" required disabled><option value="">در حال دریافت همکاران…</option></select>':''}
     <label for="topupGb">مقدار حجم اضافه‌شونده (گیگابایت)</label>
     ${volumeControlHtml('topupGb',10)}
     <div class="live-quote-box" id="topupLiveQuote"></div>
@@ -82,16 +83,33 @@ function addVolumeForm(account){
     <p id="topupError" role="alert" class="form-error"></p>
     <div class="form-actions"><button class="btn p lg" style="flex:1" id="topupSubmit">افزودن حجم</button><button type="button" class="btn" onclick="closeM()">انصراف</button></div></form>`);
 
-  const form=$('#topupForm'),size=$('#topupGb');
+  const form=$('#topupForm'),size=$('#topupGb'),partner=$('#topupPartner');
+  let partners=[];
+  if(owner){
+    $('#topupSubmit').disabled=true;
+    api('resellers').then(({resellers})=>{
+      if(!form.isConnected)return;
+      partners=resellers.filter(r=>+r.id===+account.reseller_id||(+r.active&&!+r.archived));
+      partner.innerHTML='<option value="">انتخاب همکار</option><option value="0">حساب شخصی مدیر (بدون بدهی همکار)</option>'+
+        partners.map(r=>`<option value="${+r.id}">${esc(r.name||r.username)}</option>`).join('');
+      if(account.reseller_id){partner.value=String(account.reseller_id);partner.disabled=true}
+      else partner.disabled=false;
+      partner.onchange=updateQuote;
+      $('#topupSubmit').disabled=false;
+      updateQuote();
+    }).catch(e=>{if(form.isConnected)$('#topupError').textContent=e.message});
+  }
   const updateQuote=()=>{
+    const selected=partners.find(r=>+r.id===+partner?.value);
+    const rate=owner?unitPriceFor(pid,selected):up;
     const addVal=Math.max(0,+size.value||0);
     const totalGb=+(curGb+addVal).toFixed(2);
     $('#topupSubmit').textContent=`افزودن ${gbn(addVal)} به اشتراک`;
     $('#topupLiveQuote').innerHTML=`
       <div class="live-quote-row"><span>سقف حجم جدید</span><b>${curGb>0?gbn(curGb)+' + '+gbn(addVal)+' = ':''}${gbn(totalGb)}</b></div>
       <div class="live-quote-row"><span>وضعیت زمان اعتبار</span>${needsAuto30?'<span class="fixed-30-pill">تنظیم خودکار روی ۳۰ روز</span>':`<b>حفظ انقضای فعلی (${jd(account.expire)})</b>`}</div>
-      ${showMoney?`<div class="live-quote-row"><span>تعرفه سرور «${esc(pTitle)}»</span><b>هر گیگ ${money(up)}</b></div>
-      <div class="live-quote-row total"><span>مبلغ افزایش حجم</span><b>${money(addVal*up)}</b></div>`:''}`;
+      ${showMoney||selected?`<div class="live-quote-row"><span>تعرفه سرور «${esc(pTitle)}»</span><b>هر گیگ ${money(rate)}</b></div>
+      <div class="live-quote-row total"><span>مبلغ افزایش حجم</span><b>${money(Math.round(addVal*rate))}</b></div>`:''}`;
   };
 
   bindVolumeControl(form,'topupGb',updateQuote);
@@ -99,12 +117,13 @@ function addVolumeForm(account){
   form.onsubmit=async e=>{
     e.preventDefault();const btn=$('#topupSubmit'),err=$('#topupError');
     err.textContent='';
+    if(owner&&(!partner.value||(!account.reseller_id&&partner.disabled))){err.textContent='همکار یا حساب شخصی مدیر را انتخاب کنید.';return}
     if(!(+size.value>0)){err.textContent='مقدار حجم باید بیشتر از صفر باشد.';return}
     btn.disabled=true;
     try{
-      const result=await confirmSale('user_edit',{panel_id:pid,username:account.username,add_gb:+size.value});
+      const result=await confirmSale('user_edit',{panel_id:pid,username:account.username,add_gb:+size.value,...(owner?{reseller_id:+partner.value}:{})});
       if(!result)return;
-      closeM();saleFeedback(result,'حجم اشتراک افزایش یافت');render();
+      closeM();saleFeedback(result,result.balance_after==null?'حجم اشتراک افزایش یافت':'افزایش حجم ثبت شد · مبلغ '+money(result.amount)+' · مانده '+money(result.balance_after));render();
     }catch(error){err.textContent=error.message}
     finally{btn.disabled=false}
   };
@@ -261,4 +280,35 @@ async function showReceiptImage(id,container){
     image.src='data:'+img.mime+';base64,'+img.image;
     container.replaceChildren(image);
   }catch(e){container.textContent=e.message}
+}
+
+function extendTimeForm(account){
+  const start=Math.max(Date.now(),Date.parse(account.expire)||0);
+  openM(`<form id="extendForm"><div class="panel-heading"><h3>افزایش زمان اشتراک</h3>
+    <button class="btn s" type="button" onclick="closeM()">بستن</button></div>
+    <b dir="ltr">${esc(account.username)}</b> ${panelBadge(account.panel_id,account.panel_name)}
+    <p class="sub">از پایان اعتبار فعلی یا امروز برای حساب منقضی و بدون تاریخ. حجم و مصرف حفظ می‌شوند.</p>
+    <label>تاریخ انقضای جدید</label>
+    ${jalaliPickerHtml('extendUntil',dateForField((start+30*86400000)/1000),new Date(start).toISOString())}
+    <p id="extendResult"></p><p id="extendError" role="alert" class="form-error"></p>
+    <button class="btn p" id="extendSubmit">بررسی و ثبت افزایش زمان</button></form>`);
+  const form=$('#extendForm'),button=$('#extendSubmit');
+  const baseDay=dateForField(start/1000);
+  const show=date=>{
+    const days=(Date.parse(date)-Date.parse(baseDay))/86400000;
+    button.disabled=!(days>0&&days<=3650);
+    $('#extendResult').textContent=button.disabled?'تاریخی پس از اعتبار فعلی انتخاب کنید.':
+      'افزایش '+fn(days)+' روز · انقضا به وقت تهران: '+jts(Math.floor(start/1000)+days*86400);
+  };
+  bindJalaliPicker(form,'extendUntil',show);
+  $('[data-jadd="30"]',form).classList.add('on');
+  show($('#extendUntil').value);
+  form.onsubmit=async e=>{
+    e.preventDefault();button.disabled=true;
+    try{
+      const result=await confirmSale('user_edit',{panel_id:account.panel_id,username:account.username,extend_until:$("#extendUntil").value});
+      if(result){closeM();saleFeedback(result,'زمان اشتراک افزایش یافت');render()}
+    }catch(error){$('#extendError').textContent=error.message}
+    finally{button.disabled=false}
+  };
 }

@@ -14,17 +14,17 @@
 <script>
 (function(){var t=localStorage.getItem('th');document.documentElement.dataset.theme=t==='light'?'light':'dark'})();
 </script>
-<link rel="stylesheet" href="workspace.css?v=19">
+<link rel="stylesheet" href="workspace.css?v=22">
 </head>
 <body>
 <div id="app"><main class="plain-login"><div class="login-shell"><div class="card login-form"><h1>ورود به پنل</h1><p class="sub" role="status">در حال بررسی وضعیت ورود…</p><noscript>برای استفاده از پنل، جاوااسکریپت را فعال کنید.</noscript></div></div></main></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script src="assets/qrcode.min.js" defer></script>
-<script src="business-ui.js?v=19"></script>
-<script src="account-guide.js?v=19"></script>
-<script src="account-ui.js?v=19"></script>
-<script src="control-ui.js?v=19"></script>
-<script src="pro-ui.js?v=19"></script>
+<script src="business-ui.js?v=22"></script>
+<script src="account-guide.js?v=22"></script>
+<script src="account-ui.js?v=23"></script>
+<script src="control-ui.js?v=22"></script>
+<script src="pro-ui.js?v=22"></script>
 <script>
 const $=(s,r=document)=>r.querySelector(s);
 let CSRF=null,ME=null,RB=null,BRAND='لینک‌دسک',PANELS=[],DEFAULT_PANEL='p1',ACTIVE_PANEL=localStorage.getItem('active_panel')||'all';
@@ -37,7 +37,7 @@ const gb=b=>b>=1073741824?fn((b/1073741824).toFixed(2))+' GB':b>=1048576?fn((b/1
 const gbn=x=>fn(+(+x).toFixed(2))+' GB';
 const jd=s=>s?new Date(s).toLocaleDateString('fa-IR-u-ca-persian'):'نامحدود';
 const jds=s=>new Date(s+'T12:00:00Z').toLocaleDateString('fa-IR-u-ca-persian',{month:'short',day:'numeric'});
-const jts=t=>t?new Date(t*1000).toLocaleString('fa-IR-u-ca-persian',{dateStyle:'medium',timeStyle:'short'}):'—';
+const jts=t=>t?new Date(t*1000).toLocaleString('fa-IR-u-ca-persian',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Tehran'}):'—';
 const daysLeft=u=>u.expire?(new Date(u.expire)-Date.now())/864e5:null;
 const dleft=u=>{const d=daysLeft(u);if(d===null)return'';return d>=0?fn(Math.ceil(d))+' روز مانده':'منقضی'};
 const SL={active:'فعال',disabled:'غیرفعال',expired:'منقضی',limited:'اتمام حجم',on_hold:'در انتظار'};
@@ -741,7 +741,7 @@ function resForm(r){
     <div class="row"><div><label>سقف مجموع GB کل سرورها (۰ = نامحدود)</label><input id="rg" type="number" value="${x.max_gb}"></div>
     <div><label for="rTrial">سهمیه اکانت تست روزانه (۰ = غیرفعال)</label><input id="rTrial" type="number" min="0" max="100" value="${x.daily_trial_limit??3}"></div></div>
     <div class="row"><div><label for="volumeMode">روش همکاری</label><select id="volumeMode"><option value="flex" ${x.volume_mode!=='prepaid'?'selected':''}>آزاد / تسویه توافقی</option><option value="prepaid" ${x.volume_mode==='prepaid'?'selected':''}>پیش‌خرید حجم</option></select></div>
-    <div><label for="dueDate">موعد تسویه (میلادی، اختیاری)</label><input id="dueDate" type="date" value="${dateForField(x.due_at)}"></div></div>
+    <div><label>موعد تسویه (تقویم شمسی، اختیاری)</label>${jalaliPickerHtml('dueDate',dateForField(x.due_at))}</div></div>
     ${r?'':`<div class="opening-payment"><h4>ثبت پرداخت اول خارج از پنل</h4><div class="row"><div><label for="openingAmount">دریافتی (تومان)</label>${amountInput('openingAmount')}</div><div><label for="openingGb">حجم خرید (GB)</label>${volumeInput('openingGb')}</div></div><label for="openingRef">شماره پیگیری (اختیاری)</label><input id="openingRef" class="ltr" maxlength="80"></div>`}
   </div>
   <div class="pane" id="pa_c"><p class="sub" style="margin-top:0">گروه‌های مجاز همکار را در هر یک از سرورها مشخص کنید:</p>${panelGroupsHtml}</div>
@@ -756,6 +756,7 @@ function resForm(r){
     if(ro)ro.textContent=money(+inp.value||0)+' به ازای هر گیگ';
   }));
   document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tabs button').forEach(t=>t.classList.toggle('on',t===b));document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id==='pa_'+b.dataset.t))});
+  bindJalaliPicker($('#mb'),'dueDate');
   const pv=()=>{const n=$('#bn').value||$('#rn').value||$('#ru').value||'برند',c=$('#bc').value,l=$('#bl').value;$('#pv').innerHTML=`<div class="mk" style="background:${esc(c)}">${/^https?:/.test(l)?`<img src="${esc(l)}" alt="" referrerpolicy="no-referrer">`:esc(n[0])}</div><div><b>${esc(n)}</b><div class="sub">پیش‌نمایش برند در صفحه مشتری</div></div><span class="tag" style="margin-right:auto;border-color:${esc(c)};color:${esc(c)}">${esc(c)}</span>`};
   ['bn','bc','bl','rn','ru'].forEach(i=>$('#'+i).oninput=pv);pv();
 

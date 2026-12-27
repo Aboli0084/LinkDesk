@@ -366,6 +366,15 @@ function default_device_limit(): ?int {
     return $value===null||$value===''?null:(int)$value;
 }
 
+function extension_days(mixed $value, array $cur): int {
+    $zone = new DateTimeZone('Asia/Tehran');
+    $date = is_string($value) ? DateTimeImmutable::createFromFormat('!Y-m-d',$value,$zone) : false;
+    if (!$date || $date->format('Y-m-d') !== $value) fail('تاریخ انتخابی نامعتبر است.');
+    $base = max(time(),exp_ts($cur['expire']??null)??0);
+    $start = (new DateTimeImmutable('@'.$base))->setTimezone($zone)->setTime(0,0);
+    return valid_int($start->diff($date)->format('%r%a'),1,3650,'مدت افزایش زمان');
+}
+
 function apply_owner_user_fields(array $in, array &$body, array &$desc): void {
     if (isset($in['group_ids'])) {
         if (!is_array($in['group_ids']) || !$in['group_ids']) fail('حداقل یک گروه انتخاب کنید.');
