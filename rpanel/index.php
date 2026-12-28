@@ -1901,16 +1901,30 @@ if (isset($_GET['api'])) {
         need_owner();
         $fp = valid_panel_id($in['panel_id'] ?? 'all', true);
         $now = time(); $p = db();
-        if (!empty($in['from']) && !empty($in['to'])
-            && ($tf = strtotime($in['from'] . ' 00:00:00 UTC')) && ($tt = strtotime($in['to'] . ' 00:00:00 UTC'))) {
-            $t0 = $tf; $t1 = min($now, $tt + 86400);
+        $zone = new DateTimeZone('Asia/Tehran');
+        $dayKey = fn(int $ts) => (new DateTimeImmutable('@'.$ts))->setTimezone($zone)->format('Y-m-d');
+        if (!empty($in['from']) || !empty($in['to'])) {
+            $parseDate = static function ($value) use ($zone): DateTimeImmutable {
+                if (!is_string($value) || !preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value)) fail('تاریخ نامعتبر است');
+                $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value, $zone);
+                if (!$date || $date->format('Y-m-d') !== $value) fail('تاریخ نامعتبر است');
+                return $date;
+            };
+            $t0 = $parseDate($in['from'] ?? null)->getTimestamp();
+            $t1 = min($now, $parseDate($in['to'] ?? null)->modify('+1 day')->getTimestamp());
             if ($t1 <= $t0) fail('بازه تاریخ نامعتبر است');
         } else {
-            $t1 = $now; $t0 = $now - 86400 * max(1, min(90, (int)($in['days'] ?? 7)));
+            $days = max(1, min(90, (int)($in['days'] ?? 7)));
+            $t1 = $now;
+            $t0 = (new DateTimeImmutable('today', $zone))->modify('-'.($days-1).' days')->getTimestamp();
         }
         $len = $t1 - $t0;
         if ($len > 120 * 86400) fail('حداکثر بازه ۱۲۰ روز است');
-        $ndays = max(1, (int)round($len / 86400)); $shift = $ndays * 86400; $p0 = $t0 - $len;
+        $ndays = (int)ceil($len / 86400);
+        $shift = $ndays * 86400;
+        $p0 = $t0 - $shift;
+        $prevEnd = $t1 - $shift;
+        $offset = $zone->getOffset(new DateTimeImmutable('@'.$t0));
         $pClause = $fp !== 'all' ? ' AND panel_id=' . $p->quote($fp) : '';
         $eClause = $fp !== 'all' ? ' AND e.panel_id=' . $p->quote($fp) : '';
         $xClause = $fp !== 'all' ? ' AND x.panel_id=' . $p->quote($fp) : '';
@@ -1924,37 +1938,66 @@ if (isset($_GET['api'])) {
                 SUM(CASE WHEN type='renew' THEN 1 ELSE 0 END) renewals,
                 SUM(CASE WHEN type='delete' THEN 1 ELSE 0 END) deleted,
                 COALESCE(SUM(amount),0) amount,
+                COUNT(CASE WHEN amount>0 THEN 1 END) sales,
+                COUNT(DISTINCT CASE WHEN amount>0 THEN panel_id || ':' || username END) buyers,
+                COUNT(CASE WHEN type='add_gb' THEN 1 END) topups,
+                COUNT(CASE WHEN type='replace_volume' THEN 1 END) replacements,
+                SUM(CASE WHEN type='add_gb' THEN gb ELSE 0 END) topup_gb,
+                SUM(CASE WHEN type='create' THEN gb ELSE 0 END) created_gb,
                 COUNT(DISTINCT CASE WHEN type='renew' THEN panel_id || ':' || username END) renewed_users
                 FROM events WHERE ts>=? AND ts<?{$pClause}", [$a, $b])[0];
-            $pay = $q("SELECT COALESCE(SUM(CASE WHEN amount>0 THEN amount ELSE 0 END),0) pay FROM payments WHERE ts>=? AND ts<?", [$a, $b])[0]['pay'];
+            $pay = $q("SELECT COALESCE(SUM(amount),0) pay, COUNT(*) n FROM payments WHERE ts>=? AND ts<? AND amount>0", [$a, $b])[0];
             $c = (int)$r['created'];
             return ['created' => $c, 'gb' => round((float)$r['gb'], 2), 'added_gb' => round((float)$r['added_gb'], 2), 'renewals' => (int)$r['renewals'],
-                'deleted' => (int)$r['deleted'], 'amount' => (int)$r['amount'], 'renewed_users' => (int)$r['renewed_users'], 'payments' => (int)$pay,
-                'avg_sale' => $c ? (int)round($r['amount'] / $c) : 0, 'avg_gb' => $c ? round($r['gb'] / $c, 1) : 0];
+                'deleted' => (int)$r['deleted'], 'amount' => (int)$r['amount'], 'renewed_users' => (int)$r['renewed_users'], 'payments' => (int)$pay['pay'], 'payment_count' => (int)$pay['n'],
+                'sales' => (int)$r['sales'], 'buyers' => (int)$r['buyers'], 'topups' => (int)$r['topups'],
+                'replacements' => (int)$r['replacements'], 'topup_gb' => round((float)$r['topup_gb'],2),
+                'avg_sale' => $r['sales'] ? (int)round($r['amount'] / $r['sales']) : 0, 'avg_gb' => $c ? round($r['created_gb'] / $c, 1) : 0];
         };
-        $cur = $agg($t0, $t1); $prev = $agg($p0, $t0);
+        $cur = $agg($t0, $t1); $prev = $agg($p0, $prevEnd);
 
-        $dayRows = function (int $a, int $b) use ($q, $pClause) {
+        $dayRows = function (int $a, int $b) use ($q, $pClause, $offset) {
             $m = [];
-            foreach ($q("SELECT strftime('%Y-%m-%d', ts, 'unixepoch') d,
+            foreach ($q("SELECT strftime('%Y-%m-%d', ts + {$offset}, 'unixepoch') d,
                 SUM(CASE WHEN type='create' THEN 1 ELSE 0 END) n, SUM(CASE WHEN type IN ('create','add_gb','renew','replace_volume') THEN gb ELSE 0 END) gb,
-                SUM(CASE WHEN type='renew' THEN 1 ELSE 0 END) renew, SUM(amount) amount FROM events WHERE ts>=? AND ts<?{$pClause} GROUP BY d", [$a, $b]) as $x) $m[$x['d']] = $x;
+                SUM(CASE WHEN type='renew' THEN 1 ELSE 0 END) renew, COUNT(CASE WHEN amount>0 THEN 1 END) sales, SUM(amount) amount FROM events WHERE ts>=? AND ts<?{$pClause} GROUP BY d", [$a, $b]) as $x) $m[$x['d']] = $x;
             return $m;
         };
-        $cm = $dayRows($t0, $t1); $pm = $dayRows($p0, $t0);
+        $cm = $dayRows($t0, $t1); $pm = $dayRows($p0, $prevEnd);
         $trend = [];
-        for ($d0 = (int)(floor($t0 / 86400) * 86400); $d0 < $t1 && count($trend) < 125; $d0 += 86400) {
-            $d = gmdate('Y-m-d', $d0); $pd = gmdate('Y-m-d', $d0 - $shift);
-            $trend[] = ['d' => $d, 'n' => (int)($cm[$d]['n'] ?? 0), 'gb' => round((float)($cm[$d]['gb'] ?? 0), 2), 'renew' => (int)($cm[$d]['renew'] ?? 0),
+        for ($d0 = $t0; $d0 < $t1 && count($trend) < 125; $d0 += 86400) {
+            $d = $dayKey($d0); $pd = $dayKey($d0 - $shift);
+            $trend[] = ['d' => $d, 'sales' => (int)($cm[$d]['sales'] ?? 0), 'n' => (int)($cm[$d]['n'] ?? 0), 'gb' => round((float)($cm[$d]['gb'] ?? 0), 2), 'renew' => (int)($cm[$d]['renew'] ?? 0),
                 'amount' => (int)($cm[$d]['amount'] ?? 0), 'prev_amount' => (int)($pm[$pd]['amount'] ?? 0), 'prev_n' => (int)($pm[$pd]['n'] ?? 0)];
         }
 
         $own = own_ids(null, $fp); $risk = ['exp3' => 0, 'near_limit' => 0, 'limited' => 0, 'expired_unrenewed' => 0, 'expired_total' => 0];
         $per = [];
+        $servers = [];
+        foreach (panels_map() as $pid=>$config) {
+            if ($fp !== 'all' && $pid !== $fp) continue;
+            $servers[$pid] = ['id'=>$pid, 'name'=>$config['name'], 'total'=>0, 'active'=>0, 'expired'=>0,
+                'limited'=>0, 'unassigned'=>0, 'sales'=>0, 'amount'=>0, 'gb'=>0];
+        }
+        foreach ($q("SELECT panel_id, COUNT(CASE WHEN amount>0 THEN 1 END) sales, SUM(amount) amount,
+            SUM(CASE WHEN type IN ('create','add_gb','renew','replace_volume') THEN gb ELSE 0 END) gb
+            FROM events WHERE ts>=? AND ts<?{$pClause} GROUP BY panel_id", [$t0,$t1]) as $row) {
+            $pid = $row['panel_id'];
+            if (!isset($servers[$pid])) continue;
+            $servers[$pid]['sales'] = (int)$row['sales'];
+            $servers[$pid]['amount'] = (int)$row['amount'];
+            $servers[$pid]['gb'] = round((float)$row['gb'],2);
+        }
         foreach (fetch_all_users(false, $fp) as $u) {
             $pid = (string)($u['panel_id'] ?? default_panel_id());
             $k = acct_key($pid, $u['username']);
-            if (!isset($own[$k])) continue;
+            $servers[$pid]['total']++;
+            $status = $u['status'] ?? '';
+            if (in_array($status,['active','expired','limited'],true)) $servers[$pid][$status]++;
+            if (!isset($own[$k])) {
+                $servers[$pid]['unassigned']++;
+                continue;
+            }
             $rid = $own[$k]; $stt = $u['status'] ?? ''; $used = (int)($u['used_traffic'] ?? 0); $lim = (int)($u['data_limit'] ?? 0); $e_ = exp_ts($u['expire'] ?? null);
             $per[$rid] ??= ['accounts' => 0, 'active' => 0, 'used' => 0, 'sold' => 0, 'expired_period' => 0];
             $per[$rid]['accounts']++; $per[$rid]['used'] += $used; $per[$rid]['sold'] += max(0, $lim);
@@ -1978,7 +2021,7 @@ if (isset($_GET['api'])) {
             COALESCE((SELECT SUM(amount) FROM events x WHERE x.reseller_id=r.id AND x.ts>=? AND x.ts<?{$xClause}),0) prev_amount,
             COALESCE((SELECT SUM(amount) FROM events x WHERE x.reseller_id=r.id),0) - COALESCE((SELECT SUM(amount) FROM payments y WHERE y.reseller_id=r.id),0) balance,
             (SELECT MAX(ts) FROM logs l WHERE l.actor = 'همکار ' || r.username) last_action
-            FROM resellers r LEFT JOIN events e ON e.reseller_id=r.id AND e.ts>=? AND e.ts<?{$eClause} GROUP BY r.id ORDER BY amount DESC", [$p0, $t0, $t0, $t1]) as $x) {
+            FROM resellers r LEFT JOIN events e ON e.reseller_id=r.id AND e.ts>=? AND e.ts<?{$eClause} GROUP BY r.id ORDER BY amount DESC", [$p0, $prevEnd, $t0, $t1]) as $x) {
             $rid = (int)$x['id']; $pl = $per[$rid] ?? ['accounts' => 0, 'active' => 0, 'used' => 0, 'sold' => 0, 'expired_period' => 0];
             $ru = $renewedBy[$rid] ?? 0; $base = $ru + $pl['expired_period'];
             $rank[] = ['id' => $rid, 'username' => $x['username'], 'name' => $x['name'], 'active' => (int)$x['active'], 'price_gb' => (int)$x['price_gb'],
@@ -1994,26 +2037,34 @@ if (isset($_GET['api'])) {
 
         $usage = []; $hasHist = false; $pv = [];
         foreach ($q("SELECT ts, panel_id, username, used FROM snapshots WHERE ts>=? AND ts<?{$pClause} ORDER BY panel_id, username, ts", [$t0 - 86400, $t1 + 1]) as $row) {
-            $hasHist = true;
+
             $k = acct_key((string)($row['panel_id'] ?? default_panel_id()), (string)$row['username']);
             $x1 = (int)$row['ts']; $cu = (int)$row['used'];
             if (isset($pv[$k])) {
                 [$x0, $pu] = $pv[$k]; $dd = $cu >= $pu ? $cu - $pu : $cu; $span = max(1, $x1 - $x0);
                 for ($tt = $x0, $g = 0; $tt < $x1 && $g < 400; $g++) {
-                    $de = min($x1, (intdiv($tt, 86400) + 1) * 86400);
-                    if ($de > $t0) { $day = gmdate('Y-m-d', $tt); $usage[$day] = ($usage[$day] ?? 0) + $dd * ($de - max($tt, $t0)) / $span; }
+                    $de = min($x1, (intdiv($tt + $offset, 86400) + 1) * 86400 - $offset);
+                    if ($de > $t0) { $hasHist = true; $day = $dayKey($tt); $usage[$day] = ($usage[$day] ?? 0) + $dd * ($de - max($tt, $t0)) / $span; }
                     $tt = $de;
                 }
             }
             $pv[$k] = [$x1, $cu];
         }
-        $usageDaily = array_map(fn($r) => ['d' => $r['d'], 'bytes' => (int)($usage[$r['d']] ?? 0)], $trend);
+        $usageDaily = array_map(fn($r) => ['d' => $r['d'], 'bytes' => isset($usage[$r['d']]) ? (int)$usage[$r['d']] : null], $trend);
 
         $tiers = $q("SELECT gb, COUNT(*) n FROM events WHERE type='create' AND ts>=? AND ts<?{$pClause} GROUP BY gb ORDER BY n DESC LIMIT 8", [$t0, $t1]);
         $durs = $q("SELECT days, COUNT(*) n FROM events WHERE type='create' AND ts>=? AND ts<? AND days>0{$pClause} GROUP BY days ORDER BY n DESC LIMIT 8", [$t0, $t1]);
+        $mix = $q("SELECT type, COUNT(*) n, ROUND(SUM(gb),2) gb, SUM(amount) amount
+            FROM events WHERE ts>=? AND ts<?{$pClause} AND type IN ('create','renew','add_gb','replace_volume')
+            GROUP BY type ORDER BY amount DESC", [$t0,$t1]);
         $act = $q("SELECT action, COUNT(*) n FROM logs WHERE ts>=? AND ts<? GROUP BY action ORDER BY n DESC", [$t0, $t1]);
 
-        ok(['period' => ['t0' => $t0, 't1' => $t1, 'days' => $ndays], 'cur' => $cur, 'prev' => $prev, 'trend' => $trend, 'rank' => $rank,
+        foreach ($servers as $pid=>&$server) {
+            $server['available'] = !isset($GLOBALS['PANEL_ERRORS'][$pid]);
+        }
+        unset($server);
+        ok(['servers'=>array_values($servers), 'mix'=>$mix, 'panel_warnings'=>$GLOBALS['PANEL_ERRORS']??[],
+            'period' => ['t0' => $t0, 't1' => $t1, 'days' => $ndays, 'previous_start'=>$p0, 'previous_end'=>$prevEnd], 'cur' => $cur, 'prev' => $prev, 'trend' => $trend, 'rank' => $rank,
             'risk' => $risk + ['idle' => $idle], 'usage_daily' => $usageDaily, 'has_history' => $hasHist, 'tiers' => $tiers, 'durations' => $durs, 'by_action' => $act]);
     }
     case 'device_policy': {

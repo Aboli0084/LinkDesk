@@ -3192,3 +3192,60 @@ details.more summary { cursor: pointer; color: var(--mut); padding: 8px 0; font-
 }
 
 .results-line #clearAccountFilters[hidden]{display:none}
+
+/* Sales report */
+.report-summary {display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+.report-summary .card {margin:0;min-width:0}
+.report-band,.report-mix>div,.report-kpi>div {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.report-band {font-size:13px;padding-block:5px}
+.report-kpis {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.report-kpi {padding:16px;display:grid;gap:6px;align-content:start}
+.report-kpi>div {justify-content:flex-start;font-weight:600;font-size:13px}
+.report-kpi svg {width:17px;height:17px;color:var(--ac)}
+.report-kpi .dl,.report-kpi .dl0 {margin-inline-start:auto}
+.report-kpi strong {font-size:clamp(18px,1.7vw,25px);overflow-wrap:anywhere}
+.report-kpi small,.report-inventory span {color:var(--mut);font-size:12px}
+.report-main {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:14px}
+.report-legend {display:flex;gap:18px;font-size:12px;color:var(--mut)}
+.report-legend span:before {content:'';display:inline-block;width:16px;border-top:2px solid var(--ac);margin-inline-end:6px;vertical-align:middle}
+.report-legend #previousLegend:before {border-top:2px dashed var(--mut)}
+#reportPlot {margin-block:14px}
+#reportPlot svg {max-height:230px}
+.report-single {min-height:150px;display:grid;place-content:center;text-align:center;font-size:24px;font-weight:700}
+.report-single small {font-size:14px;color:var(--mut)}
+.report-mix {margin-top:16px;font-size:13px}
+.report-mix .bar {height:6px;margin-block:8px}
+.report-inventory {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-block:12px}
+.report-inventory>div {background:var(--bg);border:1px solid var(--line);border-radius:11px;padding:12px;display:grid;gap:4px}
+.report-inventory b {font-size:20px}
+.report-table td,.report-table th {white-space:nowrap}
+.report-table th {position:sticky;top:0;background:var(--card)}
+.report-days .tw {max-height:440px;margin-top:12px}
+.report-summary details.more {margin:0}
+#reportDates .vol-presets {display:none}
+#reportDates .jcal-show {font-size:14px}
+.report-period {white-space:nowrap}
+@media(max-width:900px){
+ .report-main {grid-template-columns:minmax(0,1fr)}
+ .report-kpis {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:620px){
+ .report-kpis {gap:8px}
+ .report-kpi {padding:11px}
+ .report-kpi>div {font-size:12px;gap:5px}
+ .report-kpi strong {font-size:17px}
+ .report-kpi small {font-size:11px}
+ .report-inventory {grid-template-columns:repeat(2,minmax(0,1fr))}
+ .report-inventory>div:first-child {grid-column:1/-1}
+ .report-band {font-size:12px}
+ .report-period {width:100%;justify-content:space-between}
+ .report-period button {flex:1;padding-inline:6px}
+ .report-summary .card {padding:12px}
+ #reportPlot svg text {font-size:13px}
+ .report-summary .panel-heading h3 {font-size:15px}
+}
+@media print {
+ .report-days .tw,.report-summary .tw {overflow:visible;max-height:none}
+ .report-summary .card {break-inside:auto}
+ .report-summary .report-kpi,.report-summary tr {break-inside:avoid}
+}

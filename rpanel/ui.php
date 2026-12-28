@@ -14,7 +14,7 @@
 <script>
 (function(){var t=localStorage.getItem('th');document.documentElement.dataset.theme=t==='light'?'light':'dark'})();
 </script>
-<link rel="stylesheet" href="workspace.css?v=27">
+<link rel="stylesheet" href="workspace.css?v=28">
 </head>
 <body>
 <div id="app"><main class="plain-login"><div class="login-shell"><div class="card login-form"><h1>ورود به پنل</h1><p class="sub" role="status">در حال بررسی وضعیت ورود…</p><noscript>برای استفاده از پنل، جاوااسکریپت را فعال کنید.</noscript></div></div></main></div>
@@ -843,40 +843,122 @@ function area2(data,key,pkey,f,cols){
 const rk=(a,b,col)=>{const v=x=>x[col]==null?-1:typeof x[col]==='string'?x[col].toLowerCase():x[col];return v(a)>v(b)?1:v(a)<v(b)?-1:0};
 
 async function vReport(){
+  const view=$('#view'), version=renderVersion;
   const custom=!!(RF.from&&RF.to);
-  setTop(`${custom?'':seg(DAYS,'setDays')}<div class="report-date-filter"><input id="rf" type="date" value="${RF.from}" title="از تاریخ"><span class="mut">تا</span><input id="rt" type="date" value="${RF.to}" title="تا تاریخ"><button class="btn s" id="rg">اعمال</button>${custom?'<button class="btn s" id="rc">بازه ثابت</button>':''}</div><button class="btn s" id="exr">${ic('dl')} CSV</button><button class="btn s" onclick="window.print()">چاپ</button>`);
-  $('#view').innerHTML=sk(6);
-  const r=REP=await api('report',{...(custom?{from:RF.from,to:RF.to}:{days:DAYS}),panel_id:ACTIVE_PANEL}),C=r.cur,P=r.prev,K=r.risk,days=r.period.days;
-  const ds=t=>new Date(t*1000).toLocaleDateString('fa-IR-u-ca-persian');
+  setTop(`<div class="seg report-period">${[1,7,30,90].map(d=>`<button type="button" class="${!custom&&DAYS===d?'on':''}" data-period="${d}">${d===1?'امروز':fn(d)+' روز'}</button>`).join('')}</div>
+    <button class="btn" id="customRange">${ic('clock')} بازهٔ شمسی</button>
+    <button class="btn" id="exr" disabled>${ic('dl')} CSV</button><button class="btn" id="printReport">چاپ</button>`);
+  $('#tact').querySelectorAll('[data-period]').forEach(b=>b.onclick=()=>{
+    RF.from=RF.to='';DAYS=+b.dataset.period;render();
+  });
+  $('#printReport').onclick=()=>window.print();
+  $('#customRange').onclick=()=>{
+    const today=dateForField(Date.now()/1000);
+    openM(`<form id="reportDates"><h3>بازهٔ گزارش</h3>
+      <label for="rf">از تاریخ</label>${jalaliPickerHtml('rf',RF.from||dateForField(Date.now()/1000-(DAYS-1)*86400))}
+      <label for="rt">تا تاریخ</label>${jalaliPickerHtml('rt',RF.to||today)}
+      <p class="sub">حداکثر ۱۲۰ روز، با احتساب روز شروع و پایان</p>
+      <div class="form-actions"><button class="btn p">نمایش گزارش</button><button type="button" class="btn" id="cancelDates">انصراف</button></div></form>`);
+    const form=$('#reportDates');
+    for(const id of ['rf','rt'])bindJalaliPicker(form,id);
+    $('#cancelDates').onclick=closeM;
+    form.onsubmit=guard(e=>{
+      e.preventDefault();
+      const from=$('#rf').value,to=$('#rt').value;
+      if(!from||!to||from>to||to>today)throw Error('تاریخ شروع و پایان را بررسی کنید.');
+      if(Date.parse(to)-Date.parse(from)>=120*86400000)throw Error('حداکثر بازه ۱۲۰ روز است.');
+      RF.from=from;RF.to=to;closeM();render();
+    });
+  };
+  view.innerHTML=sk(6);
+  const r=await api('report',{...(custom?{from:RF.from,to:RF.to}:{days:DAYS}),panel_id:ACTIVE_PANEL});
+  if(version!==renderVersion)return;
+  REP=r;
+  const C=r.cur,P=r.prev,K=r.risk,days=r.period.days;
+  const ds=t=>new Date(t*1000).toLocaleDateString('fa-IR-u-ca-persian',{timeZone:'Asia/Tehran'});
   const tot=r.rank.reduce((a,b)=>a+b.amount,0);
   const totT=r.tiers.reduce((a,b)=>a+b.n,0),totD=r.durations.reduce((a,b)=>a+b.n,0);
-  const kp=(l,v,i,c,cm,pv,inv,sub)=>`<div class="stat" style="--c:${c}"><div class="ic">${ic(i)}</div><div><span>${l}</span><b>${v}</b><small>${cm!=null?dlt(cm,pv,inv)+' نسبت به بازه قبل':''}</small>${sub?`<small style="display:block;margin-top:2px">${sub}</small>`:''}</div></div>`;
-  const view=$('#view');
-  view.innerHTML=`<div class="sub" style="margin:-4px 0 12px">بازه گزارش: <b>${ds(r.period.t0)}</b> تا <b>${ds(r.period.t1)}</b> (${fn(days)} روز) · مقایسه با ${fn(days)} روز قبل از آن</div>
-  <div class="grid">`+
-   kp('مبلغ فروش',money(C.amount),'wal','var(--ok)',C.amount,P.amount)+
-   kp('اکانت فروخته‌شده',fn(C.created),'users','var(--ac)',C.created,P.created)+
-   kp('حجم فروخته‌شده',gbn(C.gb),'db','var(--blue)',C.gb,P.gb,false,'حجم اضافه‌شده: <bdi dir="ltr">'+gbn(C.added_gb)+'</bdi>')+
-   kp('تمدیدها',fn(C.renewals),'clock','var(--ok)',C.renewals,P.renewals,false,C.renew_rate!=null?'نرخ تمدید '+fn(C.renew_rate)+'٪':'')+
-   kp('دریافتی‌ها',money(C.payments),'wal','var(--blue)',C.payments,P.payments)+
-   kp('میانگین هر فروش',money(C.avg_sale),'up','var(--ac)',C.avg_sale,P.avg_sale,false,C.avg_gb?'<bdi dir="ltr">'+gbn(C.avg_gb)+'</bdi> در هر اکانت':'')+
-   kp('منقضی و تمدید‌نشده',fn(K.expired_unrenewed),'warn','var(--bad)',null,0,false,'در همین بازه')+
-   kp('اکانت حذف‌شده',fn(C.deleted),'trash','var(--bad)',C.deleted,P.deleted,true)+`</div>
-  <div class="card"><h3>${ic('chart')} روند درآمد (تومان در روز)<span class="ml"><span style="color:var(--ac)">━</span> این بازه &nbsp;<span style="color:var(--mut)">┅</span> بازه قبل</span></h3>${area2(r.trend,'amount','prev_amount',money,1)}</div>
-  <div class="g2"><div class="card"><h3>${ic('chart')} فروش جدید در برابر تمدید<span class="ml"><span style="color:var(--ac)">■</span> فروش &nbsp;<span style="color:var(--ac-2)">■</span> تمدید</span></h3>${bars2(r.trend,'n','renew')}</div>
-  <div class="card"><h3>${ic('db')} مصرف واقعی کاربران (GB در روز)</h3>${r.has_history?area(r.usage_daily,'bytes',gb):'<div class="empty">تاریخچه مصرف از اولین ثبت خودکار شروع می‌شود.</div>'}</div></div>
-  <div class="g2"><div class="card"><h3>حجم‌های فروخته‌شده</h3>${hl(r.tiers,totT,x=>gbn(x.gb))}</div><div class="card"><h3>مدت‌های فروخته‌شده</h3>${hl(r.durations,totD,x=>fn(x.days)+' روز')}</div></div>
-  <div class="g21"><div class="card tw"><h3>${ic('brief')} رتبه‌بندی همکاران<span class="ml">برای مرتب‌سازی روی عنوان ستون بزن</span></h3><table id="rt2" class="dense-matrix"></table></div>
-  <div><div class="card"><h3>${ic('warn')} ریسک‌ها و نیاز به اقدام</h3>
-   ${[['limited','اتمام حجم (الان)',K.limited,'var(--bad)'],['near','نزدیک اتمام حجم (+۹۰٪)',K.near_limit,'var(--warn)'],['exp3','تا ۳ روز دیگر منقضی',K.exp3,'var(--warn)'],['expired','منقضی (الان، همه)',K.expired_total,'var(--bad)']].map(a=>`<div class="attn" data-f="${a[0]}"><span style="width:9px;height:9px;border-radius:50%;background:${a[3]}"></span><span>${a[1]}</span><span class="n2">${fn(a[2])}</span></div>`).join('')}
-   <div class="attn" style="cursor:default"><span style="width:9px;height:9px;border-radius:50%;background:var(--mut)"></span><span>همکار بی‌فعالیت ۷ روز</span><span class="n2">${fn(K.idle.length)}</span></div>${K.idle.length?`<div class="sub ltr" style="margin-top:6px;text-align:right">${K.idle.map(esc).join('، ')}</div>`:''}</div>
-  <div class="card"><h3>${ic('list')} عملیات انجام‌شده</h3>${r.by_action.map(a=>`<div class="hl"><span class="n" style="flex:0 0 115px">${esc(a.action)}</span><div class="bar"><i style="width:${(r.by_action[0]?.n?a.n/r.by_action[0].n*100:0)}%"></i></div><span class="v">${fn(a.n)}</span></div>`).join('')||'<div class="empty">—</div>'}</div></div></div>
-  <details class="card more"><summary>تعریف شاخص‌ها (چطور حساب می‌شود)</summary><div class="mut" style="line-height:2">
-   <b>مبلغ فروش:</b> جمع (حجم اکانت‌های ساخته‌شده + حجم اضافه‌شده) × قیمت هر گیگ همکار در لحظه ثبت.<br>
-   <b>دریافتی‌ها:</b> مجموع پرداخت‌های مثبتی که در همین بازه ثبت شده است.<br>
-   <b>نرخ تمدید:</b> کاربران تمدیدشده ÷ (تمدیدشده + منقضی‌شده‌ی تمدید‌نشده).<br>
-   <b>مصرف روزانه:</b> از اسنپ‌شات‌های ثبت‌شده بین دو قرائت به‌طور یکنواخت پخش و ریست‌شدن مصرف جداگانه لحاظ می‌شود.</div></details>`;
-  const cols=[['username','همکار'],['created','اکانت'],['gb','حجم'],['amount','مبلغ فروش'],['share','سهم'],['chg','رشد'],['renewals','تمدید'],['renew_rate','نرخ تمدید'],['usage_pct','مصرف/فروش'],['balance','بدهی کل']];
+  const scope=ACTIVE_PANEL==='all'?'همهٔ سرورها':panelLabel(ACTIVE_PANEL);
+  const sum=key=>r.servers.reduce((n,x)=>n+x[key],0);
+  const complete=r.servers.every(x=>x.available);
+  const metrics=[
+    ['amount','فروش ثبت‌شده',money,'wal',fn(C.sales)+' فروش مبلغ‌دار'],
+    ['buyers','اکانت‌های دارای خرید',fn,'users',fn(C.created)+' اکانت جدید'],
+    ['gb','حجم فروخته‌شده',gbn,'db',fn(C.topups)+' افزایش حجم · '+gbn(C.topup_gb)],
+    ['payments','دریافتی همهٔ سرورها',money,'wal',fn(C.payment_count)+' پرداخت'],
+    ['renewals','دفعات تمدید',fn,'clock',fn(C.renewed_users)+' اکانت تمدید شده'],
+    ['avg_sale','میانگین هر فروش',money,'up','بر اساس فروش‌های مبلغ‌دار']
+  ];
+  const peak=r.trend.reduce((best,row)=>row.amount>best.amount?row:best,r.trend[0]);
+  const daily=r.trend.map((x,i)=>({...x,bytes:r.usage_daily[i]?.bytes}));
+  const usage=x=>x.bytes==null?'—':gb(x.bytes);
+  const columns=['روز','فروش','تعداد فروش','جدید','تمدید','حجم','مصرف تقریبی'];
+  const header=cols=>'<thead><tr>'+cols.map(c=>'<th>'+c+'</th>').join('')+'</tr></thead>';
+  const dailyRows=daily.slice().reverse().map(x=>`<tr><td>${jds(x.d)}</td><td>${money(x.amount)}</td><td>${fn(x.sales)}</td><td>${fn(x.n)}</td><td>${fn(x.renew)}</td><td>${gbn(x.gb)}</td><td>${usage(x)}</td></tr>`).join('');
+  view.innerHTML=`<section class="report-summary">
+    <div class="report-band"><div><strong>${esc(scope)}</strong> · ${ds(r.period.t0)} تا ${ds(r.period.t1-1)} <span class="sub">(${fn(days)} روز)</span></div>
+      <span class="sub">مقایسه با ${ds(r.period.previous_start)} تا ${ds(r.period.previous_end-1)} · ساعت تهران</span></div>
+    ${renderWarnings(r.panel_warnings)}
+    <div class="report-kpis">${metrics.map(([key,label,format,icon,detail])=>`<article class="card report-kpi">
+      <div>${ic(icon)}<span>${label}</span>${dlt(C[key],P[key])}</div>
+      <strong>${format(C[key])}</strong><small>${detail}</small>
+    </article>`).join('')}</div>
+    <div class="report-main">
+      <section class="card"><div class="panel-heading"><h3>روند فروش</h3><div class="workspace-tabs" id="reportChart">
+        <button data-chart="amount" aria-pressed="true">مبلغ</button><button data-chart="sales">تعداد</button><button data-chart="gb">حجم</button>
+      </div></div>
+      <div class="report-legend"><span>این بازه</span><span id="previousLegend">بازهٔ قبل</span></div>
+      <div id="reportPlot"></div>
+      <div class="report-band"><span>${peak.amount>0?'بیشترین فروش در '+jds(peak.d)+' · '+money(peak.amount):'در این بازه فروشی ثبت نشده است.'}</span>
+      <span>${fn(daily.filter(x=>x.sales>0).length)} روز با فروش</span></div></section>
+      <section class="card"><h3>جزئیات فروش</h3>
+        ${r.mix.map(x=>`<div class="report-mix"><div><b>${entryNames[x.type]}</b><span>${money(x.amount)}</span></div>
+          <div class="bar"><i style="width:${C.amount?Math.min(100,100*x.amount/C.amount):0}%"></i></div>
+          <div class="sub"><span>${fn(x.n)} بار · ${gbn(x.gb)}</span><span>${C.amount?fn(Math.round(100*x.amount/C.amount))+'٪':'—'}</span></div></div>`).join('')||'<p class="empty">عملیاتی در این بازه ثبت نشده است.</p>'}
+      </section>
+    </div>
+    <section class="card"><div class="panel-heading"><h3>وضعیت سرورها</h3>
+      <span class="sub">تعداد اکانت‌ها مربوط به اکنون است. فروش و حجم مربوط به بازهٔ انتخابی است.</span></div>
+      <div class="report-inventory">${[['کل اکانت‌ها','total'],['فعال','active'],['منقضی','expired'],['اتمام حجم','limited'],['بدون همکار','unassigned']].map(([label,key])=>`<div><span>${label}</span><b>${complete?fn(sum(key)):'—'}</b></div>`).join('')}</div>
+      <div class="tw"><table class="report-table">${header(['سرور','اکانت','فعال','فروش','حجم','مبلغ فروش'])}<tbody>
+      ${r.servers.map(x=>`<tr><td><button class="btn s" data-report-panel="${esc(x.id)}">${esc(x.name)}</button></td><td>${x.available?fn(x.total):'—'}</td><td>${x.available?fn(x.active):'—'}</td><td>${fn(x.sales)}</td><td>${gbn(x.gb)}</td><td>${money(x.amount)}</td></tr>`).join('')}</tbody></table></div></section>
+    <section class="card"><h3>تغییرات اشتراک‌ها در بازهٔ انتخابی</h3>
+      <div class="report-inventory">
+      ${[['اکانت جدید','created'],['تمدید','renewals'],['افزایش حجم','topups'],['جایگزینی حجم','replacements'],['حذف اکانت','deleted']].map(([label,key])=>`<div><span>${label}</span><b>${fn(C[key])}</b><small class="sub">بازهٔ قبل · ${fn(P[key])}</small></div>`).join('')}
+      </div></section>
+    <details class="card more report-days"><summary>جزئیات روزانه · ${fn(days)} روز</summary>
+      <div class="tw"><table class="report-table">${header(columns)}<tbody>${dailyRows}</tbody></table></div>
+      <p class="sub">خط تیره یعنی برای آن روز دو قرائت مصرف در دسترس نیست.</p></details>
+    <div class="report-columns"><section class="card"><h3>حجم اکانت‌های جدید</h3>${hl(r.tiers,totT,x=>gbn(x.gb))||'<p class="empty">اکانت جدیدی ثبت نشده است.</p>'}</section>
+      <section class="card"><h3>مدت اکانت‌های جدید</h3>${hl(r.durations,totD,x=>fn(x.days)+' روز')||'<p class="empty">مدتی ثبت نشده است.</p>'}</section></div>
+    <div class="card tw"><h3>عملکرد همکاران<span class="ml">با انتخاب ستون مرتب کنید. بدهی کل برای همهٔ سرورهاست.</span></h3><table id="rt2" class="dense-matrix"></table></div>
+    <div class="report-columns"><div class="card"><h3>پیگیری اکانت‌های همکاران · اکنون</h3>
+   ${[['limited','اتمام حجم',K.limited,'var(--bad)'],['near','نزدیک اتمام حجم (+۹۰٪)',K.near_limit,'var(--warn)'],['exp3','تا ۳ روز دیگر منقضی',K.exp3,'var(--warn)'],['expired','منقضی',K.expired_total,'var(--bad)']].map(a=>`<div class="attn" data-f="${a[0]}"><span style="width:9px;height:9px;border-radius:50%;background:${a[3]}"></span><span>${a[1]}</span><span class="n2">${fn(a[2])}</span></div>`).join('')}
+   <div class="attn" style="cursor:default"><span style="width:9px;height:9px;border-radius:50%;background:var(--mut)"></span><span>همکار بدون فعالیت در ۷ روز اخیر</span><span class="n2">${fn(K.idle.length)}</span></div>${K.idle.length?`<div class="sub ltr" style="margin-top:6px;text-align:right">${K.idle.map(esc).join('، ')}</div>`:''}</div>
+    <section class="card"><h3>فعالیت‌های ثبت‌شده · همهٔ سرورها</h3>
+      ${r.by_action.map(x=>`<div class="report-band"><span>${esc(x.action)}</span><b>${fn(x.n)}</b></div>`).join('')||'<p class="empty">فعالیتی ثبت نشده است.</p>'}</section></div>
+    <details class="card more"><summary>روش محاسبه</summary>
+      <p>میانگین فروش از تقسیم مبلغ فروش بر تعداد تراکنش‌های مبلغ‌دار به دست می‌آید. هر اکانت با ترکیب نام کاربری و سرور شمارش می‌شود.</p>
+      <p>پرداخت‌ها به سرور خاصی وابسته نیستند. مبلغ دریافتی فقط مجموع پرداخت‌های مثبت است. مصرف روزانه از اختلاف قرائت‌های ثبت‌شده برآورد می‌شود.</p>
+      <p>نسبت تمدید همکار از تعداد اکانت‌های تمدیدشده و اکانت‌های منقضیِ فعلی در بازه به دست می‌آید. درصد مصرف، نسبت مصرف فعلی به سقف حجم اکانت‌هاست.</p>
+    </details></section>`;
+  const chartButtons=view.querySelectorAll('[data-chart]');
+  const drawChart=key=>{
+    chartButtons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.chart===key)));
+    const format={amount:money,sales:fn,gb:gbn}[key];
+    $('#previousLegend').hidden=key!=='amount';
+    const rows=r.trend;
+    const plot=$('#reportPlot');
+    if(rows.length===1){
+      plot.innerHTML=`<div class="report-single">${format(rows[0][key])}${key==='amount'?'<small>بازهٔ قبل · '+money(rows[0].prev_amount)+'</small>':''}</div>`;
+    }else{
+      plot.innerHTML=key==='amount'?area2(rows,key,'prev_amount',format,1):area(rows,key,format,1);
+    }
+  };
+  chartButtons.forEach(b=>b.onclick=()=>drawChart(b.dataset.chart));
+  drawChart('amount');
+  view.querySelectorAll('[data-report-panel]').forEach(b=>b.onclick=()=>setPanel(b.dataset.reportPanel));
+  const cols=[['username','همکار'],['created','جدید'],['gb','حجم'],['amount','مبلغ فروش'],['share','سهم'],['chg','رشد'],['renewals','تمدید'],['renew_rate','نسبت تمدید'],['usage_pct','مصرف سقف فعلی'],['balance','بدهی کل']];
   const drawRank=()=>{
     const rows=r.rank.map(x=>({...x,share:tot?x.amount/tot*100:0,chg:x.prev_amount?(x.amount-x.prev_amount)/x.prev_amount*100:(x.amount?1e6:0)})).sort((a,b)=>rk(a,b,RK.col)*RK.dir);
     $('#rt2').innerHTML=`<thead><tr><th>#</th>${cols.map(c=>`<th data-c="${c[0]}" style="cursor:pointer;user-select:none">${c[1]}${RK.col===c[0]?(RK.dir<0?' ▼':' ▲'):''}</th>`).join('')}</tr></thead><tbody>${rows.map((x,i)=>`<tr class="cl" data-d="${x.id}"><td>${fn(i+1)}</td><td><b class="ltr">${esc(x.username)}</b><div class="sub">${esc(x.name)}</div></td><td>${fn(x.created)}</td><td>${gbn(x.gb)}</td><td>${money(x.amount)}</td><td style="min-width:85px"><div class="bar"><i style="width:${x.share}%"></i></div><span class="sub">${fn(Math.round(x.share))}٪</span></td><td>${dlt(x.amount,x.prev_amount)}</td><td>${fn(x.renewals)}</td><td>${x.renew_rate==null?'—':fn(x.renew_rate)+'٪'}</td><td>${x.usage_pct==null?'—':fn(x.usage_pct)+'٪'}</td><td class="bal ${x.balance>0?'neg':'pos'}">${money(x.balance)}</td></tr>`).join('')||'<tr><td colspan="11"><div class="empty">همکاری نیست</div></td></tr>'}</tbody>`;
@@ -884,13 +966,22 @@ async function vReport(){
     document.querySelectorAll('#rt2 [data-d]').forEach(e=>e.onclick=()=>{DET=+e.dataset.d;PAGE='detail';render()});
   };
   drawRank();
-  document.querySelectorAll('.attn[data-f]').forEach(e=>e.onclick=()=>{FILT=e.dataset.f;PAGE='users';render()});
-  $('#rg').onclick=guard(()=>{const a=$('#rf').value,b=$('#rt').value;if(!a||!b)throw new Error('هر دو تاریخ را انتخاب کن');RF.from=a;RF.to=b;vReport()});
-  $('#rc')&&($('#rc').onclick=()=>{RF.from=RF.to='';vReport()});
-  $('#exr').onclick=()=>csv('report-'+new Date(r.period.t0*1000).toISOString().slice(0,10)+'_'+new Date(r.period.t1*1000).toISOString().slice(0,10)+'.csv',
-    [['metric','current','previous']].concat([['amount',C.amount,P.amount],['accounts_sold',C.created,P.created],['gb_sold',C.gb,P.gb],['gb_added',C.added_gb,P.added_gb],['renewals',C.renewals,P.renewals],['renew_rate_pct',C.renew_rate??'',''],['payments_received',C.payments,P.payments],['avg_sale',C.avg_sale,P.avg_sale],['deleted',C.deleted,P.deleted]])
-    .concat([[],['reseller','accounts_sold','gb','amount','prev_amount','renewals','renew_rate_pct','usage_pct','balance']]).concat(r.rank.map(x=>[x.username,x.created,x.gb,x.amount,x.prev_amount,x.renewals,x.renew_rate??'',x.usage_pct??'',x.balance]))
-    .concat([[],['date','new_sales','gb','renewals','amount','prev_amount']]).concat(r.trend.map(x=>[x.d,x.n,x.gb,x.renew,x.amount,x.prev_amount])));
+  view.querySelectorAll('.attn[data-f]').forEach(e=>e.onclick=()=>{
+    QS='';RESELLER_FILTER='';ACCOUNT_PAGE=1;FILT=e.dataset.f;PAGE='users';render();
+  });
+  $('#exr').disabled=false;
+  $('#exr').onclick=()=>csv('report-'+daily[0].d+'_'+daily.at(-1).d+'.csv',[
+    ['سرور',scope],['شاخص','این بازه','بازه قبل'],
+    ...metrics.map(([key,label])=>[label,C[key],P[key]]),
+    ['تعداد پرداخت‌ها',C.payment_count,P.payment_count],['تعداد فروش',C.sales,P.sales],
+    ['اکانت جدید',C.created,P.created],['افزایش حجم',C.topups,P.topups],['حذف اکانت',C.deleted,P.deleted],
+    [],['سرور','اکانت','فعال','تعداد فروش','حجم','مبلغ'],
+    ...r.servers.map(x=>[x.name,x.available?x.total:'',x.available?x.active:'',x.sales,x.gb,x.amount]),
+    [],['همکار','اکانت جدید','حجم','فروش','فروش قبلی','تمدید','بدهی کل'],
+    ...r.rank.map(x=>[x.username,x.created,x.gb,x.amount,x.prev_amount,x.renewals,x.balance]),
+    [],['تاریخ میلادی','مبلغ','تعداد فروش','جدید','تمدید','حجم گیگابایت','مصرف بایت'],
+    ...daily.map(x=>[x.d,x.amount,x.sales,x.n,x.renew,x.gb,x.bytes])
+  ]);
 }
 
 /* ───── Logs ───── */
