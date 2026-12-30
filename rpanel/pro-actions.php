@@ -72,7 +72,7 @@ switch ($act) {
         if (!empty($in['customer_name']) || !empty($in['customer_phone']) || !empty($in['customer_telegram'])) {
             save_customer_contact($pid, $name, $in['customer_name'] ?? '', $in['customer_phone'] ?? '', $in['customer_telegram'] ?? '');
         }
-        owner_stock_deduct($pid, $gb, "تست $name");
+
         logAct($A, 'ساخت اکانت تست', "$pTitle · $name · {$gb}GB · {$hours} ساعت");
         ok(['user' => norm_user($d, [], $pid), 'panel_id' => $pid, 'sub' => sub_url($d, $pid), 'token' => sub_token(sub_url($d, $pid))]);
     }
@@ -304,6 +304,11 @@ switch ($act) {
         ok(get_customer_contact($pid, $name));
     }
 
+    case 'stock_sync': {
+        need_owner();
+        $errors = stock_sync(true);
+        ok(['errors'=>$errors,'stock'=>owner_stock_summary()]);
+    }
     case 'stock_add': {
         need_owner();
         $gb = valid_gb($in['gb'] ?? 0, true);

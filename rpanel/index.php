@@ -20,6 +20,7 @@ require __DIR__ . '/support.php';
 require __DIR__ . '/business.php';
 require __DIR__ . '/policy.php';
 require __DIR__ . '/pro-features.php';
+require __DIR__ . '/stock.php';
 set_exception_handler(function (Throwable $e): void {
     $where = basename($e->getFile()) . ':' . $e->getLine();
     $summary = get_class($e) . ' @ ' . $where . ' — ' . mb_substr($e->getMessage(), 0, 240);
@@ -90,15 +91,15 @@ function db(): PDO {
     try { $pdo->setAttribute(PDO::ATTR_EMULATE_PREPARES, false); } catch (Throwable) {}
     $pdo->exec('PRAGMA busy_timeout=8000');
     $pdo->exec('PRAGMA synchronous=NORMAL');
-    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() === 13) return $pdo;
+    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() === 14) return $pdo;
     $schemaLock = @fopen("$dir/schema.lock", 'c');
     $locked = $schemaLock && function_exists('flock') ? @flock($schemaLock, LOCK_EX) : false;
-    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() === 13) {
+    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() === 14) {
         if ($locked) @flock($schemaLock, LOCK_UN);
         if ($schemaLock) @fclose($schemaLock);
         return $pdo;
     }
-    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn()>=11 && (int)$pdo->query('PRAGMA user_version')->fetchColumn()<13) {
+    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn()>=11 && (int)$pdo->query('PRAGMA user_version')->fetchColumn()<14) {
         $prior=backup_dir().'/pre-upgrade-'.gmdate('Y-m-d-His').'-'.bin2hex(random_bytes(4)).'.sqlite';
         $pdo->exec('VACUUM INTO '.$pdo->quote($prior));
         $check=new PDO('sqlite:'.$prior);
@@ -196,7 +197,7 @@ function db(): PDO {
     col_add($pdo,'control_audit','checked_at','INTEGER NOT NULL DEFAULT 0');
     $pdo->exec('CREATE INDEX IF NOT EXISTS audit_target ON control_audit(panel_id,target,id)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS events_audit ON events(audit_id,reseller_id)');
-    $pdo->exec('PRAGMA user_version=13');
+    $pdo->exec('PRAGMA user_version=14');
     $pdo->exec('COMMIT');
     $GLOBALS['IN_DB_INIT'] = false;
     if ($locked) @flock($schemaLock, LOCK_UN);
@@ -891,7 +892,7 @@ if (isset($_GET['cron'])) {
     while (ob_get_level() > 0) ob_end_clean();
     header('Content-Type: text/plain; charset=utf-8');
     if (!hash_equals($key, (string)$_GET['cron'])) { http_response_code(403); exit('forbidden'); }
-    try { $n = snap_run(true); echo "ok $n"; } catch (Throwable $e) { http_response_code(500); echo 'error'; }
+    try { $errors = stock_sync(); $n = snap_run(true); if ($errors) http_response_code(503); echo "ok $n stock_errors=$errors"; } catch (Throwable $e) { http_response_code(500); echo 'error'; }
     exit;
 }
 
@@ -1337,7 +1338,7 @@ if (isset($_GET['api'])) {
         if (!empty($in['customer_name']) || !empty($in['customer_phone']) || !empty($in['customer_telegram'])) {
             save_customer_contact($pid, $name, $in['customer_name'] ?? '', $in['customer_phone'] ?? '', $in['customer_telegram'] ?? '');
         }
-        if ($gb > 0) owner_stock_deduct($pid, $gb, "ساخت $name");
+
         logAct($A, 'ساخت اکانت', "$pTitle · $name · {$gb}GB · {$days} روز");
         $savedLimit=$d['hwid_limit']??null;
         $warning=$deviceLimit!==null && ($savedLimit===null || (int)$savedLimit!==$deviceLimit)
@@ -1491,7 +1492,7 @@ if (isset($_GET['api'])) {
         volume_record($rid,-$debit,'افزایش حجم ' . $name);
         if (isset($retry)) db()->prepare('UPDATE control_audit SET checked_at=? WHERE id=?')->execute([time(),$retry['audit_id']]);
         db()->commit();
-        if ($addGb > 0) owner_stock_deduct($pid, $addGb, "افزایش حجم $name");
+
         logAct($A, 'ویرایش اکانت', panel_cfg($pid)['name'] . " · $name · " . implode('، ', $desc));
         ok(['amount'=>(int)round($addGb*$price),'balance_after'=>$rid && has_permission($m,'finance') ? net_debt($rid) : null]);
     }

@@ -24,7 +24,7 @@
 <script src="account-guide.js?v=22"></script>
 <script src="account-ui.js?v=27"></script>
 <script src="control-ui.js?v=25"></script>
-<script src="pro-ui.js?v=25"></script>
+<script src="pro-ui.js?v=29"></script>
 <script>
 const $=(s,r=document)=>r.querySelector(s);
 let CSRF=null,ME=null,RB=null,BRAND='لینک‌دسک',PANELS=[],DEFAULT_PANEL='p1',ACTIVE_PANEL=localStorage.getItem('active_panel')||'all';
@@ -1054,7 +1054,7 @@ async function vSet(){
       <p class="mut" style="margin:0 0 10px">اسنپ‌شات مصرف تمامی سرورها تجمیع و تا ۱۴ پشتیبان روزانه SQLite نگهداری می‌شود.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn s" id="sn">ثبت دستی الان</button><button class="btn s" id="bk">${ic('dl')} دانلود پشتیبان تازه</button><button class="btn s" id="rstBk">${ic('up')} بازگردانی پشتیبان</button><button class="btn s" id="hx">${ic('dl')} CSV تاریخچه</button></div>
       ${s.backups.length?`<div class="sub" style="margin:10px 0 4px">پشتیبان‌های روزانه</div>${s.backups.map(b=>`<div class="hl" style="margin:4px 0"><span class="n ltr" style="flex:1;text-align:left">${esc(b.name)}</span><span class="v" style="flex:0 0 75px">${gb(b.size)}</span><button class="btn s" data-bk="${esc(b.name)}">دانلود</button></div>`).join('')}`:''}
-      <details class="more"><summary>کرون خارجی (برای هاست اشتراکی)</summary><label>آدرس کرون</label><input class="ltr" readonly value="${esc(cron)}" onclick="this.select()"><div class="form-actions"><button class="btn s" id="cc">${ic('copy')} کپی آدرس</button></div></details>
+      <details class="more"><summary>کرون خارجی · ثبت مصرف انبار هر ۲۴ ساعت</summary><p class="sub">این نشانی خصوصی را با زمان‌بند هاست هر ساعت فراخوانی کنید. اولین قرائت مبناست و پس از آن هر ۲۴ ساعت مصرف ثبت می‌شود.</p><label>آدرس کرون</label><input class="ltr" readonly value="${esc(cron)}" onclick="this.select()"><div class="form-actions"><button class="btn s" id="cc">${ic('copy')} کپی آدرس</button></div></details>
     </div>
     <div class="card"><h3>${ic('tg')} گزارش تلگرام</h3><p class="mut">وضعیت: ${s.telegram?'<span class="badge active">فعال</span>':'<span class="badge disabled">غیرفعال</span>'}</p><p class="mut">برای دریافت اعلان لحظه‌ای هر عملیات در تلگرام، مقادیر telegram_bot_token و telegram_chat_id را در config.php تنظیم کنید.</p><div class="form-actions"><button class="btn" id="tt" ${s.telegram?'':'disabled'}>ارسال پیام تست</button></div></div>
     <div class="card"><h3>${ic('shield')} امنیت و کنترل همکاران</h3><div class="form-actions" style="margin-top:0;margin-bottom:12px"><button class="btn" id="openPartnerControl">مدیریت سیاست همکاران</button></div>

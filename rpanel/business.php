@@ -169,7 +169,7 @@ function finish_renewal(array $job, string $actor): void {
     $type = (int)$job['days'] > 0 ? 'renew' : 'replace_volume';
     add_event($rid,$job['username'],$type,(float)$gb,(int)$job['days'],(int)$job['amount'],$pid);
     $p->commit();
-    if ($gb > 0 && function_exists('owner_stock_deduct')) owner_stock_deduct($pid, (float)$gb, 'تمدید ' . $job['username']);
+
     invalidate_users_cache($pid);
     logAct($actor,'ثبت تمدید جدید',panel_cfg($pid)['name'] . ' · ' . $job['username'] . ' · ' . $job['id']);
 }

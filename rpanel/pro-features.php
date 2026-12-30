@@ -2,6 +2,9 @@
 declare(strict_types=1);
 
 function install_pro(PDO $p): void {
+    $p->exec("CREATE TABLE IF NOT EXISTS stock_readings(
+        panel_id TEXT PRIMARY KEY, ts INTEGER NOT NULL, counters TEXT NOT NULL,
+        bytes INTEGER NOT NULL, gaps INTEGER NOT NULL, error TEXT NOT NULL)");
     col_add($p, 'resellers', 'daily_trial_limit', 'INTEGER NOT NULL DEFAULT 3');
     col_add($p, 'resellers', 'api_key', "TEXT NOT NULL DEFAULT ''");
     col_add($p, 'accounts', 'is_trial', 'INTEGER NOT NULL DEFAULT 0');
@@ -125,13 +128,13 @@ function owner_push_alert(string $pid, string $kind, string $title, string $body
     queue_notice("⚠️ {$title}\n{$body}");
 }
 
-function owner_stock_deduct(string $pid, float $gb, string $note = ''): void {
+function stock_charge_usage(string $pid, float $gb, string $note = ''): void {
     if ($gb <= 0) return;
-    $scope = owner_stock_has_pool($pid);
+    $scope = $pid;
     if ($scope === '') return;
     $before = owner_stock_remaining($scope);
     db()->prepare('INSERT INTO owner_stock_entries(ts,panel_id,gb,kind,note) VALUES(?,?,?,?,?)')
-        ->execute([time(), $scope, -round($gb, 3), 'sale', mb_substr($note, 0, 140)]);
+        ->execute([time(), $scope, -$gb, 'usage', mb_substr($note, 0, 140)]);
     $after = round($before - $gb, 2);
     $cfg = stock_config();
     $step = $cfg['step_gb'];
@@ -174,9 +177,9 @@ function owner_stock_summary(): array {
     $cfg = stock_config();
     $totalRem = owner_stock_remaining('all');
     $purchased = (float)db()->query("SELECT COALESCE(SUM(CASE WHEN gb>0 THEN gb ELSE 0 END),0) FROM owner_stock_entries")->fetchColumn();
-    $consumed = (float)db()->query("SELECT COALESCE(SUM(CASE WHEN gb<0 THEN -gb ELSE 0 END),0) FROM owner_stock_entries")->fetchColumn();
+    $consumed = (float)db()->query("SELECT COALESCE(SUM(CASE WHEN kind='usage' THEN -gb ELSE 0 END),0) FROM owner_stock_entries")->fetchColumn();
     $byPanel = [];
-    foreach (db()->query("SELECT panel_id, COALESCE(SUM(gb),0) rem, COALESCE(SUM(CASE WHEN gb>0 THEN gb ELSE 0 END),0) added, COALESCE(SUM(CASE WHEN gb<0 THEN -gb ELSE 0 END),0) used FROM owner_stock_entries GROUP BY panel_id")->fetchAll() as $row) {
+    foreach (db()->query("SELECT panel_id, COALESCE(SUM(gb),0) rem, COALESCE(SUM(CASE WHEN gb>0 THEN gb ELSE 0 END),0) added, COALESCE(SUM(CASE WHEN kind='usage' THEN -gb ELSE 0 END),0) used FROM owner_stock_entries GROUP BY panel_id")->fetchAll() as $row) {
         $pid = (string)$row['panel_id'];
         $byPanel[] = [
             'panel_id' => $pid,
@@ -186,6 +189,15 @@ function owner_stock_summary(): array {
             'used' => round((float)$row['used'], 2),
             'low' => (float)$row['rem'] <= $cfg['warn_gb'],
         ];
+    }
+    $readings = [];
+    foreach (db()->query('SELECT panel_id,ts,bytes,gaps,error FROM stock_readings') as $row) {
+        $readings[$row['panel_id']] = $row;
+    }
+    $usage = [];
+    foreach ($pm as $pid=>$config) {
+        $usage[] = ['name'=>$config['name'], 'panel_id'=>$pid, 'scope'=>owner_stock_has_pool($pid)]
+          + ($readings[$pid] ?? ['ts'=>0,'bytes'=>0,'gaps'=>0,'error'=>'']);
     }
     $recent = db()->query('SELECT id, ts, panel_id, gb, kind, note FROM owner_stock_entries ORDER BY id DESC LIMIT 25')->fetchAll();
     foreach ($recent as &$e) {
@@ -201,6 +213,7 @@ function owner_stock_summary(): array {
         'consumed' => round($consumed, 2),
         'low' => $purchased > 0 && $totalRem <= $cfg['warn_gb'],
         'by_panel' => $byPanel,
+        'usage' => $usage,
         'recent' => $recent,
         'config' => $cfg,
         'unseen_alerts' => $unseen,
@@ -382,7 +395,7 @@ function handle_reseller_api(): void {
         if (!empty($in['customer_name']) || !empty($in['customer_phone']) || !empty($in['customer_telegram'])) {
             save_customer_contact($pid, $name, $in['customer_name'] ?? '', $in['customer_phone'] ?? '', $in['customer_telegram'] ?? '');
         }
-        owner_stock_deduct($pid, $gb, "API ساخت $name");
+
         logAct($A, 'ساخت اکانت', panel_cfg($pid)['name'] . " · $name · {$gb}GB · {$days} روز");
         $sub = sub_url($d, $pid);
         ok(['account' => norm_user($d, [], $pid), 'subscription_url' => $sub, 'token' => sub_token($sub), 'amount' => $amount]);
@@ -427,7 +440,7 @@ function handle_reseller_api(): void {
         if (!empty($in['customer_name']) || !empty($in['customer_phone']) || !empty($in['customer_telegram'])) {
             save_customer_contact($pid, $name, $in['customer_name'] ?? '', $in['customer_phone'] ?? '', $in['customer_telegram'] ?? '');
         }
-        owner_stock_deduct($pid, $gb, "API تست $name");
+
         logAct($A, 'ساخت اکانت تست', panel_cfg($pid)['name'] . " · $name · {$gb}GB · {$hours} ساعت");
         $sub = sub_url($d, $pid);
         ok(['account' => norm_user($d, [], $pid), 'subscription_url' => $sub, 'token' => sub_token($sub), 'gb' => $gb, 'hours' => $hours]);
@@ -466,7 +479,7 @@ function handle_reseller_api(): void {
         add_event((int)$r['id'], $name, 'add_gb', $addGb, $setDays, $amount, $pid);
         volume_record((int)$r['id'], -$debit, 'API افزایش حجم ' . $name);
         db()->commit();
-        owner_stock_deduct($pid, $addGb, "API افزایش حجم $name");
+
         logAct($A, 'ویرایش اکانت', panel_cfg($pid)['name'] . " · $name · +{$addGb}GB");
         ok(['account' => norm_user($updated, [], $pid), 'amount' => $amount]);
     }

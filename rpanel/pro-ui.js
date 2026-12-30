@@ -480,7 +480,7 @@ function renderStockCard(stock){
         <p class="sub">هشدار خودکار هر <b>${gbn(cfg.step_gb)}</b> و آستانه خطر <b>${gbn(cfg.warn_gb)}</b></p>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
-        <button type="button" class="btn s p" id="openStockAddBtn">${ic('plus')} شارژ موجودی</button>
+        <button type="button" class="btn s p" id="stockReadNow">ثبت مصرف اکنون</button><button type="button" class="btn s p" id="openStockAddBtn">${ic('plus')} شارژ موجودی</button>
         <button type="button" class="btn s" id="openStockCfgBtn">${ic('cog')} تنظیم هشدار</button>
         <button type="button" class="btn s" id="enableNotifBtn">${ic('warn')} ${notifOn?'اعلان فعال ✓':'فعال‌سازی نوتیفیکیشن'}</button>
       </div>
@@ -488,16 +488,34 @@ function renderStockCard(stock){
     ${stock.has_stock?`
       <div class="forecast-grid" style="margin-bottom:10px">
         <div class="forecast-tile"><span>موجودی باقی‌مانده فعلی</span><b style="color:${stock.low?'var(--bad)':'var(--ok)'}" dir="ltr">${gbn(stock.remaining)}</b><small>از کل ${gbn(stock.purchased)} خریداری‌شده</small></div>
-        <div class="forecast-tile"><span>مصرف‌شده (فروش و تمدید)</span><b dir="ltr">${gbn(stock.consumed)}</b><small>کسر خودکار از فروش پنل و ربات</small></div>
+        <div class="forecast-tile"><span>مصرف ثبت‌شده از شروع پایش</span><b dir="ltr">${gbn(stock.consumed)}</b><small>بر اساس اختلاف شمارنده‌های سرور</small></div>
       </div>
       <div class="bar ${barCls}" style="height:9px"><i style="width:${pct.toFixed(1)}%"></i></div>
       ${stock.by_panel&&stock.by_panel.length>1?`<div style="display:flex;gap:7px;flex-wrap:wrap;margin-top:10px">${stock.by_panel.map(p=>`<span class="${p.low?'badge expired':'tag'}">${esc(p.name)}: <bdi dir="ltr">${gbn(p.remaining)}</bdi></span>`).join('')}</div>`:''}
-    `:`<p class="sub" style="margin:4px 0 0">هنوز موجودی حجم خریداری‌شده‌تان را ثبت نکرده‌اید. روی <b>«شارژ موجودی»</b> بزنید (مثلاً ۵۰۰ یا ۱۰۰۰ گیگ) تا سیستم با هر فروش حجم را کم کند و هر ${gbn(cfg.step_gb)} به شما هشدار بدهد.</p>`}
+    `:`<p class="sub" style="margin:4px 0 0">هنوز موجودی حجم خریداری‌شده‌تان را ثبت نکرده‌اید. روی <b>«شارژ موجودی»</b> بزنید (مثلاً ۵۰۰ یا ۱۰۰۰ گیگ) تا سیستم با ثبت مصرف حجم را کم کند و هر ${gbn(cfg.step_gb)} به شما هشدار بدهد.</p>`}
+    <div class="forecast-grid" style="margin-top:12px">
+      ${(stock.usage||[]).map(p=>`<div class="forecast-tile"><span>${esc(p.name)} · ${p.scope==='all'?'انبار مشترک':p.scope?'انبار مستقل':'بدون موجودی ثبت‌شده'}</span>
+      <b>${p.ts?gbn(p.bytes/1073741824):'در انتظار اولین قرائت'}</b>
+      <small>${p.ts?'مصرف از قرائت قبلی · '+jts(p.ts):'اولین قرائت بدون کسر حجم است.'}</small>
+      ${p.error?'<p class="form-error">خواندن مصرف ناموفق بود. آخرین قرائت حفظ شده است.</p>':''}
+      ${+p.gaps?'<p class="form-error">'+fn(p.gaps)+' حساب حذف شده یا شمارنده کاهش یافته است. مصرف این موارد نیاز به بررسی دارد.</p>':''}
+      </div>`).join('')}
+    </div>
+    <p class="sub">پایش هر ۲۴ ساعت با کرون فعال انجام می‌شود. ماندهٔ قبلی مبنای شروع است. برای اصلاح مانده از شارژ یا تعدیل استفاده کنید.</p>
   </section>`;
 }
 
 function bindStockCard(stock){
   if($('#enableNotifBtn'))$('#enableNotifBtn').onclick=enableOwnerNotifications;
+  if($('#stockReadNow'))$('#stockReadNow').onclick=guard(async e=>{
+    const button=e.currentTarget;
+    button.disabled=true;
+    try{
+      const data=await api('stock_sync');
+      toast(data.errors?'برخی سرورها پاسخ کامل ندادند.':'قرائت مصرف ثبت شد',data.errors?'err':'ok');
+      render();
+    }finally{button.disabled=false}
+  });
   if($('#openStockAddBtn'))$('#openStockAddBtn').onclick=()=>openStockAddModal(stock);
   if($('#openStockCfgBtn'))$('#openStockCfgBtn').onclick=()=>openStockCfgModal(stock);
 }
@@ -505,7 +523,7 @@ function bindStockCard(stock){
 function openStockAddModal(stock){
   openM(`<form id="stockAddForm"><div class="panel-heading"><h3>${ic('db')} شارژ یا تعدیل موجودی حجم مالک</h3><button type="button" class="btn s" onclick="closeM()" aria-label="بستن">${ic('x')}</button></div>
     <label for="stScope">انبار مقصد</label>
-    <select id="stScope"><option value="all">موجودی تجمیعی کل سرورها (پیشنهادی)</option>${PANELS.map(p=>`<option value="${esc(p.id)}">فقط سرور «${esc(p.name)}»</option>`).join('')}</select>
+    <select id="stScope"><option value="all">موجودی مشترک سرورهای بدون انبار مستقل</option>${PANELS.map(p=>`<option value="${esc(p.id)}">فقط سرور «${esc(p.name)}»</option>`).join('')}</select>
     <label for="stGb">مقدار حجم خریداری‌شده (گیگابایت · عدد منفی برای کسر دستی)</label>
     <input id="stGb" class="ltr" type="number" step="any" value="500" required>
     <div class="vol-presets" style="margin-bottom:10px">${[100,250,500,1000,2000,5000].map(v=>`<button type="button" class="vol-chip" data-stpreset="${v}">${v} GB</button>`).join('')}</div>
