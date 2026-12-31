@@ -176,10 +176,10 @@ function owner_stock_summary(): array {
     $pm = panels_map();
     $cfg = stock_config();
     $totalRem = owner_stock_remaining('all');
-    $purchased = (float)db()->query("SELECT COALESCE(SUM(CASE WHEN gb>0 THEN gb ELSE 0 END),0) FROM owner_stock_entries")->fetchColumn();
+    $purchased = (float)db()->query("SELECT COALESCE(SUM(CASE WHEN kind='purchase' THEN gb ELSE 0 END),0) FROM owner_stock_entries")->fetchColumn();
     $consumed = (float)db()->query("SELECT COALESCE(SUM(CASE WHEN kind='usage' THEN -gb ELSE 0 END),0) FROM owner_stock_entries")->fetchColumn();
     $byPanel = [];
-    foreach (db()->query("SELECT panel_id, COALESCE(SUM(gb),0) rem, COALESCE(SUM(CASE WHEN gb>0 THEN gb ELSE 0 END),0) added, COALESCE(SUM(CASE WHEN kind='usage' THEN -gb ELSE 0 END),0) used FROM owner_stock_entries GROUP BY panel_id")->fetchAll() as $row) {
+    foreach (db()->query("SELECT panel_id, COALESCE(SUM(gb),0) rem, COALESCE(SUM(CASE WHEN kind='purchase' THEN gb ELSE 0 END),0) added, COALESCE(SUM(CASE WHEN kind='usage' THEN -gb ELSE 0 END),0) used FROM owner_stock_entries GROUP BY panel_id")->fetchAll() as $row) {
         $pid = (string)$row['panel_id'];
         $byPanel[] = [
             'panel_id' => $pid,

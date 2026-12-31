@@ -311,19 +311,37 @@ switch ($act) {
     }
     case 'stock_add': {
         need_owner();
-        $gb = valid_gb($in['gb'] ?? 0, true);
-        if ($gb == 0.0) fail('مقدار حجم را وارد کنید.');
+        $mode = $in['mode'] ?? 'legacy';
+        if (!in_array($mode, ['legacy','purchase','subtract','set'], true)) fail('نوع تغییر نامعتبر است.');
+        $value = round(valid_gb($in['gb'] ?? null, $mode === 'legacy'), 2);
+        if ($value == 0 && $mode !== 'set') fail('مقدار حجم را وارد کنید.');
         $scope = valid_panel_id($in['panel_id'] ?? 'all', true);
         $note = mb_substr(trim((string)($in['note'] ?? '')), 0, 140);
-        $kind = $gb > 0 ? 'purchase' : 'adjust';
-        db()->prepare('INSERT INTO owner_stock_entries(ts,panel_id,gb,kind,note) VALUES(?,?,?,?,?)')
-            ->execute([time(), $scope, round($gb, 2), $kind, $note !== '' ? $note : ($gb > 0 ? 'خرید حجم جدید' : 'تعدیل دستی موجودی')]);
-        $rem = owner_stock_remaining($scope);
+        $db = db();
+        $db->exec('BEGIN IMMEDIATE');
+        try {
+            $before = owner_stock_remaining($scope);
+            $gb = match ($mode) {
+                'set' => round($value - $before, 2),
+                'subtract' => -$value,
+                default => $value,
+            };
+            $kind = $mode === 'purchase' || ($mode === 'legacy' && $gb > 0) ? 'purchase' : 'adjust';
+            if ($gb != 0) {
+                $db->prepare('INSERT INTO owner_stock_entries(ts,panel_id,gb,kind,note) VALUES(?,?,?,?,?)')
+                    ->execute([time(), $scope, $gb, $kind, $note ?: ($kind === 'purchase' ? 'خرید حجم جدید' : 'تعدیل دستی موجودی')]);
+            }
+            $rem = owner_stock_remaining($scope);
+            $db->exec('COMMIT');
+        } catch (Throwable $e) {
+            $db->exec('ROLLBACK');
+            throw $e;
+        }
         $cfg = stock_config();
         if ($rem > $cfg['warn_gb']) setting('stock_warned_' . $scope, '0');
         setting('stock_bucket_' . $scope, (string)(int)floor(max(0, $rem) / $cfg['step_gb']));
         $scopeName = $scope === 'all' ? 'کل سرورها' : (panels_map()[$scope]['name'] ?? $scope);
-        logAct($A, $gb > 0 ? 'شارژ موجودی حجم' : 'تعدیل موجودی حجم', "$scopeName · " . ($gb > 0 ? '+' : '') . round($gb, 2) . "GB · مانده: {$rem}GB");
+        logAct($A, $kind === 'purchase' ? 'شارژ موجودی حجم' : 'تعدیل موجودی حجم', "$scopeName · " . ($gb > 0 ? '+' : '') . round($gb, 2) . "GB · مانده: {$rem}GB");
         ok(['stock' => owner_stock_summary()]);
     }
 

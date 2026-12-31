@@ -480,7 +480,7 @@ function renderStockCard(stock){
         <p class="sub">هشدار خودکار هر <b>${gbn(cfg.step_gb)}</b> و آستانه خطر <b>${gbn(cfg.warn_gb)}</b></p>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
-        <button type="button" class="btn s p" id="stockReadNow">ثبت مصرف اکنون</button><button type="button" class="btn s p" id="openStockAddBtn">${ic('plus')} شارژ موجودی</button>
+        <button type="button" class="btn s p" id="stockReadNow">ثبت مصرف اکنون</button><button type="button" class="btn s p" id="openStockAddBtn">${ic('plus')} تنظیم موجودی</button>
         <button type="button" class="btn s" id="openStockCfgBtn">${ic('cog')} تنظیم هشدار</button>
         <button type="button" class="btn s" id="enableNotifBtn">${ic('warn')} ${notifOn?'اعلان فعال ✓':'فعال‌سازی نوتیفیکیشن'}</button>
       </div>
@@ -524,17 +524,33 @@ function openStockAddModal(stock){
   openM(`<form id="stockAddForm"><div class="panel-heading"><h3>${ic('db')} شارژ یا تعدیل موجودی حجم مالک</h3><button type="button" class="btn s" onclick="closeM()" aria-label="بستن">${ic('x')}</button></div>
     <label for="stScope">انبار مقصد</label>
     <select id="stScope"><option value="all">موجودی مشترک سرورهای بدون انبار مستقل</option>${PANELS.map(p=>`<option value="${esc(p.id)}">فقط سرور «${esc(p.name)}»</option>`).join('')}</select>
-    <label for="stGb">مقدار حجم خریداری‌شده (گیگابایت · عدد منفی برای کسر دستی)</label>
-    <input id="stGb" class="ltr" type="number" step="any" value="500" required>
+    <label for="stMode">نوع تغییر</label>
+    <select id="stMode"><option value="set">تنظیم ماندهٔ نهایی</option><option value="purchase">افزودن خرید جدید</option><option value="subtract">کسر دستی</option></select>
+    <p class="sub" id="stBefore"></p>
+    <label for="stGb" id="stLabel">ماندهٔ نهایی (گیگابایت)</label>
+    <input id="stGb" class="ltr" type="number" step="0.01" min="0" required>
     <div class="vol-presets" style="margin-bottom:10px">${[100,250,500,1000,2000,5000].map(v=>`<button type="button" class="vol-chip" data-stpreset="${v}">${v} GB</button>`).join('')}</div>
     <label for="stNote">توضیح (اختیاری)</label>
     <input id="stNote" maxlength="140" placeholder="مثلاً خرید پکیج ۵۰۰ گیگ">
     ${stock?.recent?.length?`<details class="more"><summary>آخرین گردش‌های انبار حجم</summary><div class="delivery-box" style="max-height:170px;overflow:auto">${stock.recent.slice(0,10).map(x=>`${jts(x.ts)} · ${esc(x.panel_name)} · ${+x.gb>0?'+':''}${gbn(x.gb)} · ${esc(x.note)}`).join('\n')}</div></details>`:''}
     <div class="form-actions"><button class="btn p lg" style="flex:1">ثبت در موجودی حجم</button><button type="button" class="btn" onclick="closeM()">انصراف</button></div></form>`);
+  const scope=$('#stScope'), mode=$('#stMode'), field=$('#stGb');
+  const updateStockForm=()=>{
+    const current=stock.by_panel.find(p=>p.panel_id===scope.value)?.remaining??0;
+    $('#stBefore').textContent='ماندهٔ فعلی '+gbn(current);
+    $('#stLabel').textContent=mode.value==='set'?'ماندهٔ نهایی (گیگابایت)':'مقدار تغییر (گیگابایت)';
+    field.value=mode.value==='set'?Math.max(0,current):'';
+    field.min=mode.value==='set'?0:0.01;
+    $('.vol-presets',$('#stockAddForm')).hidden=mode.value!=='purchase';
+    $('.vol-presets',$('#stockAddForm')).style.display=mode.value==='purchase'?'flex':'none';
+  };
+  if(stock.by_panel.length)scope.value=stock.by_panel[0].panel_id;
+  scope.onchange=mode.onchange=updateStockForm;
+  updateStockForm();
   document.querySelectorAll('[data-stpreset]').forEach(b=>b.onclick=()=>{$('#stGb').value=b.dataset.stpreset});
   $('#stockAddForm').onsubmit=guard(async e=>{
     e.preventDefault();
-    await api('stock_add',{panel_id:$('#stScope').value,gb:$('#stGb').value,note:$('#stNote').value});
+    await api('stock_add',{mode:mode.value,panel_id:$('#stScope').value,gb:$('#stGb').value,note:$('#stNote').value});
     closeM();toast('موجودی حجم مالک بروزرسانی شد');render();
   });
 }

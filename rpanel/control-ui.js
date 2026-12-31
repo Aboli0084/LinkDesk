@@ -12,7 +12,10 @@ async function confirmSale(action,payload){
     ...(action==='user_edit'&&ME.role==='owner'&&quote.gb>0?['حساب مالی: '+(quote.reseller_name||'شخصی مدیر، بدون ثبت بدهی همکار')]:[]),
     ...(action==='user_edit'&&quote.gb===0?['افزایش مدت: '+fn(quote.intent.days)+' روز، بدون تغییر حجم یا مصرف']:['حجم سفارش: '+gbn(quote.gb)]),
     ...(quote.unit_price!=null&&quote.gb>0&&(ME?.role==='reseller'||quote.reseller_name)?['تعرفه هر گیگ ('+(quote.panel_name||'سرور')+'): '+money(quote.unit_price)]:[]),
-    'مبلغ کل سفارش: '+money(quote.amount),
+    ...(action==='user_create'&&quote.intent.customer_sale?[
+      'فروش به مشتری: '+money(quote.intent.customer_sale.price)+' · '+(quote.intent.customer_sale.paid?'پرداخت شده':'پرداخت نشده')
+    ]:[]),
+    (action==='user_create'?'مبلغ سفارش همکار: ':'مبلغ کل سفارش: ')+money(quote.amount),
     ...(quote.hwid_limit==null?[]:['سقف دستگاه: '+(quote.hwid_limit===0?'بدون سقف اختصاصی':fn(quote.hwid_limit))]),
     ...(quote.intent?.prior_volume!=null?['حجم قبلی: '+gb(quote.intent.prior_volume)+' · حجم جدید: '+gb(action==='user_edit'?quote.intent.prior_volume+quote.gb*1073741824:quote.gb*1073741824)]:[]),
     ...(quote.intent?.prior_expire?['انقضای قبلی: '+jts(quote.intent.prior_expire)]:[]),

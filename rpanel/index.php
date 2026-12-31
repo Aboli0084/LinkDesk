@@ -91,15 +91,15 @@ function db(): PDO {
     try { $pdo->setAttribute(PDO::ATTR_EMULATE_PREPARES, false); } catch (Throwable) {}
     $pdo->exec('PRAGMA busy_timeout=8000');
     $pdo->exec('PRAGMA synchronous=NORMAL');
-    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() === 14) return $pdo;
+    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() === 15) return $pdo;
     $schemaLock = @fopen("$dir/schema.lock", 'c');
     $locked = $schemaLock && function_exists('flock') ? @flock($schemaLock, LOCK_EX) : false;
-    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() === 14) {
+    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() === 15) {
         if ($locked) @flock($schemaLock, LOCK_UN);
         if ($schemaLock) @fclose($schemaLock);
         return $pdo;
     }
-    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn()>=11 && (int)$pdo->query('PRAGMA user_version')->fetchColumn()<14) {
+    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn()>=11 && (int)$pdo->query('PRAGMA user_version')->fetchColumn()<15) {
         $prior=backup_dir().'/pre-upgrade-'.gmdate('Y-m-d-His').'-'.bin2hex(random_bytes(4)).'.sqlite';
         $pdo->exec('VACUUM INTO '.$pdo->quote($prior));
         $check=new PDO('sqlite:'.$prior);
@@ -146,6 +146,12 @@ function db(): PDO {
     install_business($pdo);
     install_policy($pdo);
     install_pro($pdo);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS customer_sales(
+        panel_id TEXT NOT NULL, remote_id INTEGER NOT NULL, username TEXT NOT NULL,
+        seller_id INTEGER NOT NULL, price INTEGER NOT NULL CHECK(price>=0),
+        paid INTEGER NOT NULL CHECK(paid IN (0,1)), created INTEGER NOT NULL, updated INTEGER NOT NULL,
+        PRIMARY KEY(panel_id,remote_id))");
+    $pdo->exec("CREATE INDEX IF NOT EXISTS customer_sales_seller ON customer_sales(seller_id,panel_id)");
 
     // Multi-panel v6 migration (preserves 100% of existing v5 rows on default panel)
     if (!col_exists($pdo, 'accounts', 'panel_id')) {
@@ -197,7 +203,7 @@ function db(): PDO {
     col_add($pdo,'control_audit','checked_at','INTEGER NOT NULL DEFAULT 0');
     $pdo->exec('CREATE INDEX IF NOT EXISTS audit_target ON control_audit(panel_id,target,id)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS events_audit ON events(audit_id,reseller_id)');
-    $pdo->exec('PRAGMA user_version=14');
+    $pdo->exec('PRAGMA user_version=15');
     $pdo->exec('COMMIT');
     $GLOBALS['IN_DB_INIT'] = false;
     if ($locked) @flock($schemaLock, LOCK_UN);
@@ -1051,7 +1057,7 @@ if (isset($_GET['api'])) {
         if (!is_array($in)) fail('داده درخواست نامعتبر است.',409);
         if (empty($in['panel_id']) && !empty($req['panel_id'])) $in['panel_id'] = $req['panel_id'];
     }
-    if (empty($GLOBALS['sale_quote_mode']) && in_array($act, ['user_create','user_trial_create','user_migrate','user_contact_save','user_edit','book_missing_topup','sale_dispute','user_reset','user_revoke','user_delete','user_assign','reseller_save','reseller_delete','reseller_api_key','brand_save','user_renew','receipt_submit','receipt_review','payment_add','plan_save','plan_delete','sync_resolve','audit_ack','audit_book','control_save','control_switch','approval_review','control_customer_batch','device_policy_save','broadcast_save','payment_card_save','ticket_create','ticket_reply','panel_save','panel_delete','stock_add','stock_settings','backup_restore'], true)) {
+    if (empty($GLOBALS['sale_quote_mode']) && in_array($act, ['user_create','user_trial_create','user_migrate','user_contact_save','customer_sale_save','user_edit','book_missing_topup','sale_dispute','user_reset','user_revoke','user_delete','user_assign','reseller_save','reseller_delete','reseller_api_key','brand_save','user_renew','receipt_submit','receipt_review','payment_add','plan_save','plan_delete','sync_resolve','audit_ack','audit_book','control_save','control_switch','approval_review','control_customer_batch','device_policy_save','broadcast_save','payment_card_save','ticket_create','ticket_reply','panel_save','panel_delete','stock_add','stock_settings','backup_restore'], true)) {
         lock_changes();
         if ($m['role'] === 'reseller' && !me()) fail('نیاز به ورود', 401);
     }
@@ -1168,6 +1174,30 @@ if (isset($_GET['api'])) {
     }
 
     case 'reseller_preview':
+    case 'customer_sale_save': {
+        require_permission($m,'accounts');
+        require_permission($m,'finance');
+        $pid=valid_panel_id($in['panel_id']??null);
+        $name=(string)($in['username']??'');
+        assert_access($m,$name,$pid);
+        $remote=checked_remote($name,$pid);
+        $id=valid_int($in['remote_id']??null,1,PHP_INT_MAX,'شناسه حساب');
+        if ((int)($remote['id']??0)!==$id) fail('شناسهٔ اکانت تغییر کرده است. پرونده را دوباره باز کنید.',409);
+        $sale=customer_sale_input($in);
+        if (!$sale) fail('مبلغ و وضعیت پرداخت را وارد کنید.');
+        $seller=$m['role']==='owner'?acct_rid($name,$pid):(int)$m['id'];
+        $existing=customer_sale_for($m,$pid,$id);
+        if ($existing && $existing['username']!==$name) fail('نام حساب با فروش ثبت‌شده مطابقت ندارد.',409);
+        if ($existing) $seller=$existing['seller_id'];
+        $q=db()->prepare("INSERT INTO customer_sales(panel_id,remote_id,username,seller_id,price,paid,created,updated)
+            VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(panel_id,remote_id) DO UPDATE SET price=excluded.price,
+            paid=excluded.paid,updated=excluded.updated WHERE customer_sales.seller_id=excluded.seller_id");
+        $q->execute([$pid,$id,$name,$seller,$sale['price'],$sale['paid'],time(),time()]);
+        if (!$q->rowCount()) fail('این فروش متعلق به حساب دیگری است.',403);
+        logAct($A,'ثبت وضعیت پرداخت مشتری',"$pid · $name · ".$sale['price'].' · '.($sale['paid']?'پرداخت شده':'پرداخت نشده'));
+        ok(['customer_sale'=>customer_sale_for($m,$pid,$id)]);
+    }
+
     case 'users': {
         $preview=$act==='reseller_preview';
         $viewer=$m;
@@ -1203,6 +1233,7 @@ if (isset($_GET['api'])) {
             $trialKeys[acct_key((string)$tr['panel_id'], (string)$tr['username'])] = true;
         }
         $contacts = customer_contacts_map($fp);
+        $sales = customer_sales_for($viewer,$fp);
         $rows=[];
         foreach ($remoteUsers as $u) {
             $pid = (string)($u['panel_id'] ?? default_panel_id());
@@ -1218,6 +1249,8 @@ if (isset($_GET['api'])) {
                 }
             }
             $item = norm_user($u,$own,$pid) + ($contacts[$k] ?? ['customer_name'=>'','customer_phone'=>'','customer_telegram'=>'']);
+            $sale=$sales[acct_key($pid,(string)($u['id']??0))]??null;
+            if ($sale && $sale['username']===$u['username']) $item['customer_sale']=$sale;
             $item['is_trial'] = !empty($trialKeys[$k]);
             if ($isOwner) $item['assignment_status']=$identity;
             $rows[]=$item;
@@ -1237,7 +1270,13 @@ if (isset($_GET['api'])) {
             }
             ok(['users'=>$rows,'hidden'=>$hidden]);
         }
-        ok(['users' => $rows, 'identity_warnings'=>$hiddenCount, 'trial_quota' => $trialLeft, 'panel_warnings' => $GLOBALS['PANEL_ERRORS'] ?? []]);
+        $balance=null;
+        if (has_permission($viewer,'finance')) {
+            $balance=$isOwner
+                ? (int)db()->query("SELECT COALESCE((SELECT SUM(amount) FROM events),0)-COALESCE((SELECT SUM(amount) FROM payments),0)")->fetchColumn()
+                : net_debt((int)$viewer['id']);
+        }
+        ok(['partner_balance'=>$balance,'users' => $rows, 'identity_warnings'=>$hiddenCount, 'trial_quota' => $trialLeft, 'panel_warnings' => $GLOBALS['PANEL_ERRORS'] ?? []]);
     }
 
     case 'user_name_check': {
@@ -1310,7 +1349,10 @@ if (isset($_GET['api'])) {
             if (!$owner) fail('سقف دستگاه در ساخت اشتراک را مدیر تعیین می‌کند.',403);
             $deviceLimit=valid_int($in['hwid_limit'],0,10000,'سقف دستگاه');
         }
+        $sale=customer_sale_input($in);
+        if ($sale) require_permission($m,'finance');
         $intent=['panel_id'=>$pid,'days'=>$days,'groups'=>$gids,'plan'=>$planId];
+        if ($sale) $intent['customer_sale']=$sale;
         if ($deviceLimit!==null) {
             $body['hwid_limit']=$deviceLimit;
             $intent['hwid_limit']=$deviceLimit;
@@ -1327,13 +1369,19 @@ if (isset($_GET['api'])) {
         $GLOBALS['control_audit_after']=audit_state($d);
         invalidate_users_cache($pid);
         $d=verify_sale_state($pid,$name,$body,(int)($d['id']??0));
+        $missingSaleId = $sale && empty($d['id']);
+        if ($missingSaleId) $sale=null;
+        if ($rid || $sale) db()->beginTransaction();
         if ($rid > 0) {
-            db()->beginTransaction();
             db()->prepare('INSERT OR REPLACE INTO accounts(panel_id,username,reseller_id,gb,created,remote_id) VALUES(?,?,?,?,?,?)')->execute([$pid,$name,$rid,$gb,time(),(int)($d['id']??0)]);
             add_event($rid, $name, 'create', $gb, $days, $amount, $pid);
             volume_record($rid, -$debit, 'ساخت ' . $name);
-            db()->commit();
         }
+        if ($sale) {
+            db()->prepare('INSERT INTO customer_sales(panel_id,remote_id,username,seller_id,price,paid,created,updated) VALUES(?,?,?,?,?,?,?,?)')
+                ->execute([$pid,(int)$d['id'],$name,$rid,$sale['price'],$sale['paid'],time(),time()]);
+        }
+        if ($rid || $sale) db()->commit();
         $pTitle = panel_cfg($pid)['name'];
         if (!empty($in['customer_name']) || !empty($in['customer_phone']) || !empty($in['customer_telegram'])) {
             save_customer_contact($pid, $name, $in['customer_name'] ?? '', $in['customer_phone'] ?? '', $in['customer_telegram'] ?? '');
@@ -1343,7 +1391,8 @@ if (isset($_GET['api'])) {
         $savedLimit=$d['hwid_limit']??null;
         $warning=$deviceLimit!==null && ($savedLimit===null || (int)$savedLimit!==$deviceLimit)
             ? 'اشتراک ساخته شد. پنل مادر سقف دستگاه درخواستی را تأیید نکرد. سقف را در جزئیات اشتراک بررسی کن.' : null;
-        if ($rid>0 && (int)($d['id']??0)<=0) $warning='اکانت و مبلغ ثبت شدند. شناسه از پنل مادر دریافت نشد؛ مدیر باید تخصیص را بررسی کند.';
+        if ($missingSaleId) $warning='اشتراک ساخته شد ولی شناسه دریافت نشد. پرداخت مشتری را از پروندهٔ اکانت ثبت کنید.';
+        elseif ($rid>0 && (int)($d['id']??0)<=0) $warning='اکانت و مبلغ ثبت شدند. شناسه از پنل مادر دریافت نشد؛ مدیر باید تخصیص را بررسی کند.';
         ok(['user' => norm_user($d, [], $pid) + ['hwid_limit'=>$savedLimit], 'warning'=>$warning]);
     }
 
@@ -1574,6 +1623,8 @@ if (isset($_GET['api'])) {
             }
             $details['missing_topups'] = missing_topups($pid,$name,(int)($d['id']??0),$details['reseller_id']);
         }
+        $customerSale=customer_sale_for($m,$pid,(int)($d['id']??0));
+        if ($customerSale && $customerSale['username']===$name) $details['customer_sale']=$customerSale;
         $details['hwid_limit']=$d['hwid_limit']??null;
         $details['device_limit_editable']=$m['role']==='owner'||(default_device_limit()===null&&has_permission($m,'device_limit'));
         if (has_permission($m,'groups_view')) {

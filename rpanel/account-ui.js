@@ -1,3 +1,4 @@
+let PARTNER_BALANCE=null;
 let ACCOUNT_NAME='',ACCOUNT_PANEL='',ACCOUNT_SECTION='overview';
 let ACCOUNT_LAYOUT=localStorage.getItem('account_layout')==='list'?'list':'cards';
 
@@ -11,6 +12,22 @@ const assignmentReasons={
   missing_id:'سرور شناسهٔ حساب را برنگرداند.'
 };
 const needsReview=u=>Object.hasOwn(assignmentReasons,u.assignment_status);
+
+function customerPaymentFields(sale=null){
+  return `<div class="row"><div><label for="customerPaid">پرداخت مشتری</label>
+    <select id="customerPaid"><option value="">ثبت نشده</option>
+    <option value="1" ${sale?.paid===1?'selected':''}>پرداخت شده</option>
+    <option value="0" ${sale?.paid===0?'selected':''}>پرداخت نشده</option></select></div>
+    <div><label for="customerPrice">مبلغ فروش به مشتری (تومان)</label>
+    <input id="customerPrice" type="number" inputmode="numeric" min="0" step="1" max="1000000000000" value="${sale?.price??''}" placeholder="مبلغ کل"></div></div>`;
+}
+
+function customerPaymentValues(form){
+  const status=$('#customerPaid',form), price=$('#customerPrice',form);
+  if(!status||(!status.value&&!price.value))return {};
+  if(!status.value||!price.value)throw Error('مبلغ فروش و وضعیت پرداخت مشتری را با هم وارد کنید.');
+  return {customer_paid:+status.value,customer_price:price.value};
+}
 
 function showAccount(name,pid='',review=false){
   ACCOUNT_NAME=name;
@@ -51,8 +68,10 @@ async function vUsers(force=false){
   const result=await api('users',{refresh:force,panel_id:ACTIVE_PANEL});if(!view.isConnected)return;
   if(result.trial_quota&&RB){RB.daily_trial_limit=result.trial_quota.limit;RB.trials_today=result.trial_quota.used}
   USERS=result.users;
+  PARTNER_BALANCE=result.partner_balance;
   view.innerHTML=`${renderWarnings(result.panel_warnings)}
    ${result.identity_warnings?'<p class="card">شناسهٔ '+fn(result.identity_warnings)+' حساب نیاز به بررسی مدیر دارد. از مدیر بخواهید تخصیص حساب را دوباره تأیید کند.</p>':''}
+   ${can('finance')?'<section class="summary-strip" id="customerTotals"></section>':''}
    <section class="card account-controls">
    <div class="account-search"><label for="q">جستجوی اکانت</label><div>${ic('srch')}<input id="q" aria-label="جستجوی اکانت" placeholder="نام کاربری، مشتری، شماره یا همکار" value="${esc(QS)}"></div></div>
    ${owner?`<div><label for="resFilter">همکار</label><select id="resFilter"><option value="">همه همکاران</option>${[...new Set(USERS.map(u=>u.owner).filter(Boolean))].sort().map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('')}</select></div>`:''}
@@ -81,8 +100,8 @@ const remaining=u=>u.limit>0?gb(Math.max(0,u.limit-u.used)):'نامحدود';
 function drawUsers(){
   const owner=ME.role==='owner';
   const pool=RESELLER_FILTER?USERS.filter(u=>u.owner===RESELLER_FILTER):USERS;
-  const categories=CATS.filter(c=>!c[4]||owner);
-  const primary=['all','review','active','near','exp7'];
+  const categories=CATS.filter(c=>(!c[4]||owner)&&(can('finance')||!['paid','unpaid'].includes(c[0])));
+  const primary=['all','unpaid','review','active','near','exp7'];
   const expanded=$('#chips').querySelector('[aria-expanded="true"]')!==null||!primary.includes(FILT);
   $('#chips').innerHTML=categories.sort((a,b)=>Number(primary.includes(b[0]))-Number(primary.includes(a[0]))).map(([key,label,test])=>
     `<button type="button" class="chip" ${!expanded&&!primary.includes(key)?'hidden':''} aria-pressed="${FILT===key}" data-c="${key}">${label}<b>${fn(pool.filter(test).length)}</b></button>`).join('');
@@ -101,6 +120,16 @@ function drawUsers(){
   $('#chips').querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{FILT=b.dataset.c;ACCOUNT_PAGE=1;drawUsers()});
   document.querySelectorAll('[data-layout]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.layout===ACCOUNT_LAYOUT));
   const all=filtered(),total=Math.max(1,Math.ceil(all.length/24));
+  if($('#customerTotals')){
+    const sales=all.map(u=>u.customer_sale).filter(Boolean);
+    const sum=paid=>sales.reduce((total,x)=>total+(x.paid===paid?+x.price:0),0);
+    const own=sales.filter(x=>!x.paid&&+x.seller_id===0).reduce((total,x)=>total+x.price,0);
+    $('#customerTotals').innerHTML=`<div><span>طلب از مشتریان · ${fn(sales.filter(x=>!x.paid).length)} اکانت</span><b>${money(sum(0))}</b></div>
+      <div><span>پرداخت‌شده · ${fn(sales.filter(x=>x.paid).length)} اکانت</span><b>${money(sum(1))}</b></div>
+      ${owner?`<div><span>طلب مالک از مشتریان</span><b>${money(own)}</b></div><div><span>طلب همکاران از مشتریان</span><b>${money(sum(0)-own)}</b></div>`:''}
+      ${PARTNER_BALANCE!=null?`<div><span>${owner?(PARTNER_BALANCE>=0?'طلب از همکاران':'اعتبار همکاران'):(PARTNER_BALANCE>=0?'بدهی به مالک':'اعتبار نزد مالک')} · همهٔ سرورها</span><b>${money(Math.abs(PARTNER_BALANCE))}</b></div>`:''}
+      <div><span>وضعیت ثبت نشده</span><b>${fn(all.length-sales.length)} اکانت</b></div>`;
+  }
   ACCOUNT_PAGE=Math.min(ACCOUNT_PAGE,total);
   const rows=all.slice((ACCOUNT_PAGE-1)*24,ACCOUNT_PAGE*24),list=ACCOUNT_LAYOUT==='list';
   $('#clearAccountFilters').hidden=FILT==='all'&&!QS&&!RESELLER_FILTER;
@@ -126,7 +155,8 @@ function drawUsers(){
       <div><h2 dir="ltr">${esc(u.username)}</h2>
         <div class="subscription-meta-line">${panelBadge(u.panel_id,u.panel_name)}${u.is_trial?'<span class="badge on_hold">تست</span>':''}${u.customer_name||u.customer_phone?`<span class="tag">${esc(u.customer_name||'')}${u.customer_name&&u.customer_phone?' · ':''}<bdi dir="ltr">${esc(u.customer_phone||'')}</bdi></span>`:''}${u.note||owner?`<span class="sub">${esc(u.note||(owner?(u.owner||'بدون همکار'):''))}</span>`:''}</div>
       </div>
-      <div class="subscription-status">${statusBadge(u)}</div>
+      <div class="subscription-status">${statusBadge(u)}
+      ${u.customer_sale?`<div class="badge ${u.customer_sale.paid?'active':'on_hold'}">${u.customer_sale.paid?'پرداخت شده':'پرداخت نشده'} · ${money(u.customer_sale.price)}</div>`:''}</div>
     </div>
     ${owner&&needsReview(u)?`<div class="assignment-alert">
       <span>${assignmentReasons[u.assignment_status]} همکار فعلاً این حساب را نمی‌بیند.</span>
@@ -199,7 +229,28 @@ async function vAccount(){
     <p>${d.id?'مالکیت حساب را در پنل مادر بررسی کنید و سپس تخصیص را تأیید کنید.':'اتصال سرور را بررسی و پرونده را دوباره باز کنید.'}</p></div>
     ${d.id?'<button class="btn p" id="confirmAssignment">تأیید تخصیص</button>':''}
   </section>`:''}
+  ${can('finance')&&d.id?`<section class="card"><div class="panel-heading"><h3>پرداخت مشتری</h3>
+    <span>${d.customer_sale?(d.customer_sale.paid?'پرداخت شده':'پرداخت نشده')+' · '+money(d.customer_sale.price):'ثبت نشده'}</span>
+    <button class="btn s" id="customerPayment">ثبت یا اصلاح پرداخت</button></div></section>`:''}
   <nav class="account-tabs" aria-label="بخش‌های اکانت">${tabs.map(([key,label,icon])=>`<button type="button" data-account-tab="${key}">${ic(icon)}${label}</button>`).join('')}</nav><section id="accountPane"></section>`;
+  if($('#customerPayment'))$('#customerPayment').onclick=()=>{
+    openM(`<form id="customerPaymentForm"><h3>پرداخت مشتری · ${esc(d.username)}</h3>
+      ${customerPaymentFields(d.customer_sale)}
+      <div class="form-actions"><button class="btn p">ذخیره</button><button type="button" class="btn" id="cancelPayment">انصراف</button></div></form>`);
+    const form=$('#customerPaymentForm');
+    $('#cancelPayment').onclick=closeM;
+    form.onsubmit=guard(async e=>{
+      e.preventDefault();
+      const values=customerPaymentValues(form);
+      if(!values.customer_price)throw Error('مبلغ و وضعیت پرداخت را وارد کنید.');
+      const button=form.querySelector('button');
+      button.disabled=true;
+      try{
+        await api('customer_sale_save',{panel_id:d.panel_id,username:d.username,remote_id:d.id,...values});
+        closeM();toast('وضعیت پرداخت مشتری ذخیره شد');render();
+      }finally{button.disabled=false}
+    });
+  };
   const tabButtons=view.querySelectorAll('[data-account-tab]');
   const run=(action,body,message,question)=>guard(async e=>{
     if(question&&!confirm(question))return;

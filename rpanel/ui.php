@@ -22,9 +22,9 @@
 <script src="assets/qrcode.min.js" defer></script>
 <script src="business-ui.js?v=27"></script>
 <script src="account-guide.js?v=22"></script>
-<script src="account-ui.js?v=27"></script>
-<script src="control-ui.js?v=25"></script>
-<script src="pro-ui.js?v=29"></script>
+<script src="account-ui.js?v=31"></script>
+<script src="control-ui.js?v=31"></script>
+<script src="pro-ui.js?v=30"></script>
 <script>
 const $=(s,r=document)=>r.querySelector(s);
 let CSRF=null,ME=null,RB=null,BRAND='لینک‌دسک',PANELS=[],DEFAULT_PANEL='p1',ACTIVE_PANEL=localStorage.getItem('active_panel')||'all';
@@ -555,7 +555,7 @@ async function vDetail(id){
 const strip=values=>values.map(([label,value])=>`<div><span>${label}</span><b>${value}</b></div>`).join('');
 
 /* ───── Accounts Filtering & Creation (Multi-Panel) ───── */
-const CATS=[['all','همه',()=>true],['review','نیازمند بررسی',needsReview,0,1],['active','فعال',u=>u.status==='active'],['trial','اکانت‌های تست',u=>!!u.is_trial],
+const CATS=[['all','همه',()=>true],['unpaid','پرداخت نشده',u=>u.customer_sale?.paid===0],['paid','پرداخت شده',u=>u.customer_sale?.paid===1],['review','نیازمند بررسی',needsReview,0,1],['active','فعال',u=>u.status==='active'],['trial','اکانت‌های تست',u=>!!u.is_trial],
  ['near','نزدیک اتمام حجم',u=>u.status==='active'&&u.limit>0&&u.used/u.limit>=.9,1],['limited','اتمام حجم',u=>u.status==='limited',1],
  ['exp3','تا ۳ روز دیگر',u=>u.status==='active'&&daysLeft(u)!==null&&daysLeft(u)>=0&&daysLeft(u)<=3,1],['exp7','تا ۷ روز دیگر',u=>u.status==='active'&&daysLeft(u)!==null&&daysLeft(u)>=0&&daysLeft(u)<=7],
  ['expired','منقضی',u=>u.status==='expired',1],['disabled','غیرفعال',u=>u.status==='disabled'],['on_hold','در انتظار',u=>u.status==='on_hold'],
@@ -606,6 +606,7 @@ async function newUser(){
   ${createPanels.length>1?`<label>نوع اتصال (سرور)</label><div class="srv-picker-grid" id="srvCardSlot">${drawServerCards()}</div>`:''}
   <label for="nn">نام کاربری مشتری</label><div class="name-check"><input id="nn" class="ltr" maxlength="128" required placeholder="arya-1405" autocomplete="off" aria-describedby="nameRules nameFeedback"><button type="button" class="btn" id="checkName">بررسی نام</button></div>
   <p class="sub" id="nameRules">حروف انگلیسی، عدد و <bdi>- _ @ .</bdi> مجازند.</p><p class="field-feedback" id="nameFeedback" aria-live="polite"></p>
+  ${can('finance')?customerPaymentFields()+'<p class="sub">مبلغ فروش به مشتری جدا از بدهی همکار به مالک است.</p>':''}
   <div id="planSlot"></div>
   <label for="ng">حجم اشتراک (گیگابایت)</label>
   ${volumeControlHtml('ng',30)}
@@ -689,7 +690,7 @@ async function newUser(){
     if(!checked().length){error.textContent='حداقل یک گروه برای اشتراک انتخاب کنید.';return}
     submit.disabled=true;
     try{
-      const j=await confirmSale('user_create',{panel_id:curPid,username:name.value.trim(),gb:volume.value,days:daysVal,plan_id:+(planPicker?.value||0),note:$('#nt')?.value||'',customer_name:$('#custName')?.value.trim()||'',customer_phone:$('#custPhone')?.value.trim()||'',group_ids:checked(),reseller_id:$('#nr')?+$('#nr').value:0,...($('#newDeviceCap')?.value?{hwid_limit:$('#newDeviceCap').value}:{})});
+      const j=await confirmSale('user_create',{...customerPaymentValues(form),panel_id:curPid,username:name.value.trim(),gb:volume.value,days:daysVal,plan_id:+(planPicker?.value||0),note:$('#nt')?.value||'',customer_name:$('#custName')?.value.trim()||'',customer_phone:$('#custPhone')?.value.trim()||'',group_ids:checked(),reseller_id:$('#nr')?+$('#nr').value:0,...($('#newDeviceCap')?.value?{hwid_limit:$('#newDeviceCap').value}:{})});
       if(!j)return;
       closeM();saleFeedback(j,'اشتراک در «'+panelLabel(curPid)+'» ساخته شد: '+(j.user?.username||name.value.trim()));
       if(j.user?.username)showAccount(j.user.username,curPid);

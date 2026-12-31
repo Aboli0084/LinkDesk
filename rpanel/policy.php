@@ -146,7 +146,7 @@ function net_debt(int $rid): int {
 
 function sale_payload(string $action,array $in): array {
     $keys=match($action){
-        'user_create'=>['panel_id','username','gb','days','plan_id','group_ids','note','request_id','hwid_limit'],
+        'user_create'=>['panel_id','username','gb','days','plan_id','group_ids','note','request_id','hwid_limit','customer_price','customer_paid'],
         'user_edit'=>['panel_id','username','add_gb','add_days','extend_until','note','request_id'],
         'user_renew'=>['panel_id','username','mode','gb','days','request_id'],
     };
@@ -224,4 +224,38 @@ function require_unheld(int $id, ?string $pid = null): void {
 function public_quote(array $m,array $quote): array {
     if (!has_permission($m,'finance')) unset($quote['balance_after'],$quote['credit_after'],$quote['unit_price']);
     return $quote;
+}
+
+function customer_sale_input(array $in): ?array {
+    if (!isset($in['customer_price']) && !isset($in['customer_paid'])) return null;
+    return [
+        'price'=>valid_int($in['customer_price']??null,0,1000000000000,'مبلغ فروش به مشتری'),
+        'paid'=>valid_int($in['customer_paid']??null,0,1,'وضعیت پرداخت مشتری'),
+    ];
+}
+
+function customer_sales_for(array $viewer,string $panel,?int $id=null): array {
+    if (!has_permission($viewer,'finance')) return [];
+    $where=[]; $args=[];
+    if ($viewer['role']!=='owner') {
+        $where[]='seller_id=?'; $args[]=(int)$viewer['id'];
+    }
+    if ($panel!=='all') {
+        $where[]='panel_id=?'; $args[]=$panel;
+    }
+    if ($id!==null) {
+        $where[]='remote_id=?'; $args[]=$id;
+    }
+    $sql='SELECT panel_id,remote_id,username,seller_id,price,paid FROM customer_sales';
+    $q=db()->prepare($sql.($where?' WHERE '.implode(' AND ',$where):''));
+    $q->execute($args);
+    $rows=[];
+    foreach ($q as $row) {
+        $rows[acct_key($row['panel_id'],(string)$row['remote_id'])]=$row;
+    }
+    return $rows;
+}
+
+function customer_sale_for(array $viewer,string $pid,int $id): ?array {
+    return customer_sales_for($viewer,$pid,$id)[acct_key($pid,(string)$id)]??null;
 }
