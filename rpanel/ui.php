@@ -20,10 +20,10 @@
 <div id="app"><main class="plain-login"><div class="login-shell"><div class="card login-form"><h1>ورود به پنل</h1><p class="sub" role="status">در حال بررسی وضعیت ورود…</p><noscript>برای استفاده از پنل، جاوااسکریپت را فعال کنید.</noscript></div></div></main></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script src="assets/qrcode.min.js" defer></script>
-<script src="business-ui.js?v=27"></script>
+<script src="business-ui.js?v=32"></script>
 <script src="account-guide.js?v=22"></script>
-<script src="account-ui.js?v=31"></script>
-<script src="control-ui.js?v=31"></script>
+<script src="account-ui.js?v=32"></script>
+<script src="control-ui.js?v=32"></script>
 <script src="pro-ui.js?v=30"></script>
 <script>
 const $=(s,r=document)=>r.querySelector(s);
@@ -555,7 +555,7 @@ async function vDetail(id){
 const strip=values=>values.map(([label,value])=>`<div><span>${label}</span><b>${value}</b></div>`).join('');
 
 /* ───── Accounts Filtering & Creation (Multi-Panel) ───── */
-const CATS=[['all','همه',()=>true],['unpaid','پرداخت نشده',u=>u.customer_sale?.paid===0],['paid','پرداخت شده',u=>u.customer_sale?.paid===1],['review','نیازمند بررسی',needsReview,0,1],['active','فعال',u=>u.status==='active'],['trial','اکانت‌های تست',u=>!!u.is_trial],
+const CATS=[['all','همه',()=>true],['unpaid','پرداخت نشده',u=>u.customer_sale?.due>0],['paid','پرداخت شده',u=>u.customer_sale?.due===0],['review','نیازمند بررسی',needsReview,0,1],['active','فعال',u=>u.status==='active'],['trial','اکانت‌های تست',u=>!!u.is_trial],
  ['near','نزدیک اتمام حجم',u=>u.status==='active'&&u.limit>0&&u.used/u.limit>=.9,1],['limited','اتمام حجم',u=>u.status==='limited',1],
  ['exp3','تا ۳ روز دیگر',u=>u.status==='active'&&daysLeft(u)!==null&&daysLeft(u)>=0&&daysLeft(u)<=3,1],['exp7','تا ۷ روز دیگر',u=>u.status==='active'&&daysLeft(u)!==null&&daysLeft(u)>=0&&daysLeft(u)<=7],
  ['expired','منقضی',u=>u.status==='expired',1],['disabled','غیرفعال',u=>u.status==='disabled'],['on_hold','در انتظار',u=>u.status==='on_hold'],

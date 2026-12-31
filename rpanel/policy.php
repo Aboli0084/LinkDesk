@@ -147,8 +147,8 @@ function net_debt(int $rid): int {
 function sale_payload(string $action,array $in): array {
     $keys=match($action){
         'user_create'=>['panel_id','username','gb','days','plan_id','group_ids','note','request_id','hwid_limit','customer_price','customer_paid'],
-        'user_edit'=>['panel_id','username','add_gb','add_days','extend_until','note','request_id'],
-        'user_renew'=>['panel_id','username','mode','gb','days','request_id'],
+        'user_edit'=>['panel_id','username','add_gb','add_days','extend_until','note','request_id','customer_price','customer_paid'],
+        'user_renew'=>['panel_id','username','mode','gb','days','request_id','customer_price','customer_paid'],
     };
     $p=array_intersect_key($in,array_flip($keys));
     ksort($p);
@@ -167,6 +167,11 @@ function exact_sale_gate(array $m,?array $r,string $act,array $in,string $name,f
     }
     $request=$GLOBALS['sale_approved']??null;
     $unitPrice = $r ? reseller_price_gb($r, $panel) : 0;
+    if ($act!=='user_create' && ($customerSale=customer_sale_input($in))) {
+        require_permission($m,'finance');
+        if (!$expectedAccountId) fail('شناسهٔ اکانت برای ثبت پرداخت دریافت نشد.',409);
+        $intent['customer_sale']=$customerSale;
+    }
     $quote=['panel_id'=>$panel,'panel_name'=>panel_cfg($panel)['name'],'username'=>$name,'gb'=>$gb,'unit_price'=>$unitPrice,'amount'=>$amount,'balance_after'=>$debt+$amount,
         'credit_after'=>($r['volume_mode']??'')==='prepaid'?max(0,volume_available($rid)-$debit):null,
         'expire'=>$expire,'requires_approval'=>!empty($reasons),'reasons'=>$reasons,'remote_id'=>$expectedAccountId,
@@ -246,16 +251,29 @@ function customer_sales_for(array $viewer,string $panel,?int $id=null): array {
     if ($id!==null) {
         $where[]='remote_id=?'; $args[]=$id;
     }
-    $sql='SELECT panel_id,remote_id,username,seller_id,price,paid FROM customer_sales';
-    $q=db()->prepare($sql.($where?' WHERE '.implode(' AND ',$where):''));
+    $sql='SELECT id,panel_id,remote_id,username,seller_id,price,paid,kind,created FROM customer_invoices';
+    $q=db()->prepare($sql.($where?' WHERE '.implode(' AND ',$where):'').' ORDER BY id DESC');
     $q->execute($args);
     $rows=[];
     foreach ($q as $row) {
-        $rows[acct_key($row['panel_id'],(string)$row['remote_id'])]=$row;
+        $key=acct_key($row['panel_id'],(string)$row['remote_id']);
+        $rows[$key]??=['username'=>$row['username'],'due'=>0,'received'=>0,'owner_due'=>0,'invoices'=>[]];
+        if ($row['paid']) $rows[$key]['received']+=(int)$row['price'];
+        else {
+            $rows[$key]['due']+=(int)$row['price'];
+            if (!(int)$row['seller_id']) $rows[$key]['owner_due']+=(int)$row['price'];
+        }
+        $rows[$key]['invoices'][]=$row;
     }
     return $rows;
 }
 
 function customer_sale_for(array $viewer,string $pid,int $id): ?array {
     return customer_sales_for($viewer,$pid,$id)[acct_key($pid,(string)$id)]??null;
+}
+
+function record_customer_invoice(string $pid,int $id,string $name,int $seller,array $sale,string $kind,?string $request=null): void {
+    $q=db()->prepare('INSERT INTO customer_invoices(panel_id,remote_id,username,seller_id,price,paid,created,updated,kind,request_id)
+        VALUES(?,?,?,?,?,?,?,?,?,?)');
+    $q->execute([$pid,$id,$name,$seller,$sale['price'],$sale['paid'],time(),time(),$kind,$request]);
 }

@@ -26,6 +26,7 @@ function renewForm(account){
     ${owner?`<details class="more"><summary>تغییر دستی تعداد روز (ویژه مدیر · پیش‌فرض ۳۰ روز)</summary><label for="renewDays">تعداد روز اعتبار جدید</label><input id="renewDays" type="number" min="1" max="3650" value="30"></details>`:''}
     <div class="live-quote-box" id="renewLiveQuote"></div>
     <p class="sub" style="margin:8px 2px 0">با ثبت تمدید، مصرف قبلی صفر می‌شود، حجم انتخابی جایگزین می‌شود و مهلت اشتراک از همین لحظه ۳۰ روز محاسبه می‌گردد${wasUnlimitedTime?' (انقضای نامحدود قبلی به ۳۰ روز تبدیل می‌شود)':''}.</p>
+    ${customerPurchaseFields(account)}
     <p id="renewError" role="alert" class="form-error"></p>
     <div class="form-actions"><button class="btn p lg" style="flex:1" id="renewSubmit">ثبت تمدید ۳۰ روزه</button><button type="button" class="btn" onclick="closeM()">انصراف</button></div></form>`);
 
@@ -54,7 +55,7 @@ function renewForm(account){
     const dVal=owner&&daysInp?(+daysInp.value||30):30;
     btn.disabled=true;
     try{
-      const result=await confirmSale('user_renew',{panel_id:pid,username:account.username,mode:'both',gb:+size.value,days:dVal,request_id:requestId});
+      const result=await confirmSale('user_renew',{...customerPaymentValues(form),panel_id:pid,username:account.username,mode:'both',gb:+size.value,days:dVal,request_id:requestId});
       if(!result)return;
       closeM();saleFeedback(result,'تمدید ۳۰ روزه ثبت شد');render();
     }catch(error){err.textContent=error.message}
@@ -67,6 +68,7 @@ function addVolumeForm(account){
   if(!owner&&!can('volume'))return toast('مجوز افزایش حجم فعال نیست','err');
   const pid=account.panel_id||DEFAULT_PANEL;
   const pTitle=account.panel_name||panelLabel(pid);
+  const requestId=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
   const curGb=account.limit>0?+(account.limit/1073741824).toFixed(2):0;
   const expTs=account.expire?Date.parse(account.expire):null;
   const needsAuto30=!expTs||expTs<=Date.now();
@@ -80,6 +82,7 @@ function addVolumeForm(account){
     ${volumeControlHtml('topupGb',10)}
     <div class="live-quote-box" id="topupLiveQuote"></div>
     <p class="sub" style="margin:8px 2px 0">${needsAuto30?'این اکانت تاریخ انقضای فعال نداشت؛ با ثبت افزایش حجم، مهلت آن به‌صورت خودکار روی ۳۰ روز تنظیم می‌شود.':'حجم جدید به سقف فعلی اضافه می‌شود و مصرف و تاریخ انقضای فعلی اکانت سر جای خود می‌ماند.'}</p>
+    ${customerPurchaseFields(account)}
     <p id="topupError" role="alert" class="form-error"></p>
     <div class="form-actions"><button class="btn p lg" style="flex:1" id="topupSubmit">افزودن حجم</button><button type="button" class="btn" onclick="closeM()">انصراف</button></div></form>`);
 
@@ -121,7 +124,7 @@ function addVolumeForm(account){
     if(!(+size.value>0)){err.textContent='مقدار حجم باید بیشتر از صفر باشد.';return}
     btn.disabled=true;
     try{
-      const result=await confirmSale('user_edit',{panel_id:pid,username:account.username,add_gb:+size.value,...(owner?{reseller_id:+partner.value}:{})});
+      const result=await confirmSale('user_edit',{...customerPaymentValues(form),request_id:requestId,panel_id:pid,username:account.username,add_gb:+size.value,...(owner?{reseller_id:+partner.value}:{})});
       if(!result)return;
       closeM();saleFeedback(result,result.balance_after==null?'حجم اشتراک افزایش یافت':'افزایش حجم ثبت شد · مبلغ '+money(result.amount)+' · مانده '+money(result.balance_after));render();
     }catch(error){err.textContent=error.message}

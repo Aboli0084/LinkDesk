@@ -22,6 +22,14 @@ function customerPaymentFields(sale=null){
     <input id="customerPrice" type="number" inputmode="numeric" min="0" step="1" max="1000000000000" value="${sale?.price??''}" placeholder="مبلغ کل"></div></div>`;
 }
 
+function customerPurchaseFields(account){
+  if(!can('finance'))return '';
+  const due=account.customer_sale?.due;
+  return `${due?'<p class="sub">طلب قبلی مشتری · '+money(due)+'</p>':''}
+    ${customerPaymentFields()}
+    <p class="sub">فقط مبلغ خرید جدید را وارد کنید. پرداخت این خرید، طلب قبلی را تسویه نمی‌کند.</p>`;
+}
+
 function customerPaymentValues(form){
   const status=$('#customerPaid',form), price=$('#customerPrice',form);
   if(!status||(!status.value&&!price.value))return {};
@@ -122,11 +130,11 @@ function drawUsers(){
   const all=filtered(),total=Math.max(1,Math.ceil(all.length/24));
   if($('#customerTotals')){
     const sales=all.map(u=>u.customer_sale).filter(Boolean);
-    const sum=paid=>sales.reduce((total,x)=>total+(x.paid===paid?+x.price:0),0);
-    const own=sales.filter(x=>!x.paid&&+x.seller_id===0).reduce((total,x)=>total+x.price,0);
-    $('#customerTotals').innerHTML=`<div><span>طلب از مشتریان · ${fn(sales.filter(x=>!x.paid).length)} اکانت</span><b>${money(sum(0))}</b></div>
-      <div><span>پرداخت‌شده · ${fn(sales.filter(x=>x.paid).length)} اکانت</span><b>${money(sum(1))}</b></div>
-      ${owner?`<div><span>طلب مالک از مشتریان</span><b>${money(own)}</b></div><div><span>طلب همکاران از مشتریان</span><b>${money(sum(0)-own)}</b></div>`:''}
+    const sum=key=>sales.reduce((total,x)=>total+x[key],0);
+    const own=sum('owner_due');
+    $('#customerTotals').innerHTML=`<div><span>طلب از مشتریان · ${fn(sales.filter(x=>x.due>0).length)} اکانت</span><b>${money(sum('due'))}</b></div>
+      <div><span>دریافتی مشتریان · ${fn(sales.filter(x=>x.received>0).length)} اکانت</span><b>${money(sum('received'))}</b></div>
+      ${owner?`<div><span>طلب مالک از مشتریان</span><b>${money(own)}</b></div><div><span>طلب همکاران از مشتریان</span><b>${money(sum('due')-own)}</b></div>`:''}
       ${PARTNER_BALANCE!=null?`<div><span>${owner?(PARTNER_BALANCE>=0?'طلب از همکاران':'اعتبار همکاران'):(PARTNER_BALANCE>=0?'بدهی به مالک':'اعتبار نزد مالک')} · همهٔ سرورها</span><b>${money(Math.abs(PARTNER_BALANCE))}</b></div>`:''}
       <div><span>وضعیت ثبت نشده</span><b>${fn(all.length-sales.length)} اکانت</b></div>`;
   }
@@ -156,7 +164,7 @@ function drawUsers(){
         <div class="subscription-meta-line">${panelBadge(u.panel_id,u.panel_name)}${u.is_trial?'<span class="badge on_hold">تست</span>':''}${u.customer_name||u.customer_phone?`<span class="tag">${esc(u.customer_name||'')}${u.customer_name&&u.customer_phone?' · ':''}<bdi dir="ltr">${esc(u.customer_phone||'')}</bdi></span>`:''}${u.note||owner?`<span class="sub">${esc(u.note||(owner?(u.owner||'بدون همکار'):''))}</span>`:''}</div>
       </div>
       <div class="subscription-status">${statusBadge(u)}
-      ${u.customer_sale?`<div class="badge ${u.customer_sale.paid?'active':'on_hold'}">${u.customer_sale.paid?'پرداخت شده':'پرداخت نشده'} · ${money(u.customer_sale.price)}</div>`:''}</div>
+      ${u.customer_sale?`<div class="badge ${u.customer_sale.due?'on_hold':'active'}">${u.customer_sale.due?'طلب':'پرداخت شده'} · ${money(u.customer_sale.due||u.customer_sale.received)}</div>`:''}</div>
     </div>
     ${owner&&needsReview(u)?`<div class="assignment-alert">
       <span>${assignmentReasons[u.assignment_status]} همکار فعلاً این حساب را نمی‌بیند.</span>
@@ -230,14 +238,23 @@ async function vAccount(){
     ${d.id?'<button class="btn p" id="confirmAssignment">تأیید تخصیص</button>':''}
   </section>`:''}
   ${can('finance')&&d.id?`<section class="card"><div class="panel-heading"><h3>پرداخت مشتری</h3>
-    <span>${d.customer_sale?(d.customer_sale.paid?'پرداخت شده':'پرداخت نشده')+' · '+money(d.customer_sale.price):'ثبت نشده'}</span>
+    <span>${d.customer_sale?'طلب '+money(d.customer_sale.due)+' · دریافتی '+money(d.customer_sale.received):'ثبت نشده'}</span>
     <button class="btn s" id="customerPayment">ثبت یا اصلاح پرداخت</button></div></section>`:''}
   <nav class="account-tabs" aria-label="بخش‌های اکانت">${tabs.map(([key,label,icon])=>`<button type="button" data-account-tab="${key}">${ic(icon)}${label}</button>`).join('')}</nav><section id="accountPane"></section>`;
   if($('#customerPayment'))$('#customerPayment').onclick=()=>{
+    const invoices=d.customer_sale?.invoices||[];
+    const labels={legacy:'ثبت قبلی',manual:'ثبت دستی',create:'ساخت',renew:'تمدید',topup:'افزایش حجم'};
     openM(`<form id="customerPaymentForm"><h3>پرداخت مشتری · ${esc(d.username)}</h3>
-      ${customerPaymentFields(d.customer_sale)}
+      ${invoices.length?`<label for="customerInvoice">خرید مورد نظر</label><select id="customerInvoice">${invoices.map((x,i)=>`<option value="${i}">${labels[x.kind]} · ${jts(x.created)} · ${money(x.price)} · ${x.paid?'پرداخت شده':'پرداخت نشده'}</option>`).join('')}</select>`:''}
+      ${customerPaymentFields(invoices[0])}
       <div class="form-actions"><button class="btn p">ذخیره</button><button type="button" class="btn" id="cancelPayment">انصراف</button></div></form>`);
     const form=$('#customerPaymentForm');
+    const select=$('#customerInvoice',form);
+    if(select)select.onchange=()=>{
+      const item=invoices[+select.value];
+      $('#customerPaid',form).value=String(item.paid);
+      $('#customerPrice',form).value=item.price;
+    };
     $('#cancelPayment').onclick=closeM;
     form.onsubmit=guard(async e=>{
       e.preventDefault();
@@ -246,7 +263,7 @@ async function vAccount(){
       const button=form.querySelector('button');
       button.disabled=true;
       try{
-        await api('customer_sale_save',{panel_id:d.panel_id,username:d.username,remote_id:d.id,...values});
+        await api('customer_sale_save',{panel_id:d.panel_id,username:d.username,remote_id:d.id,invoice_id:select?invoices[+select.value].id:0,...values});
         closeM();toast('وضعیت پرداخت مشتری ذخیره شد');render();
       }finally{button.disabled=false}
     });

@@ -12,7 +12,7 @@ async function confirmSale(action,payload){
     ...(action==='user_edit'&&ME.role==='owner'&&quote.gb>0?['حساب مالی: '+(quote.reseller_name||'شخصی مدیر، بدون ثبت بدهی همکار')]:[]),
     ...(action==='user_edit'&&quote.gb===0?['افزایش مدت: '+fn(quote.intent.days)+' روز، بدون تغییر حجم یا مصرف']:['حجم سفارش: '+gbn(quote.gb)]),
     ...(quote.unit_price!=null&&quote.gb>0&&(ME?.role==='reseller'||quote.reseller_name)?['تعرفه هر گیگ ('+(quote.panel_name||'سرور')+'): '+money(quote.unit_price)]:[]),
-    ...(action==='user_create'&&quote.intent.customer_sale?[
+    ...(quote.intent?.customer_sale?[
       'فروش به مشتری: '+money(quote.intent.customer_sale.price)+' · '+(quote.intent.customer_sale.paid?'پرداخت شده':'پرداخت نشده')
     ]:[]),
     (action==='user_create'?'مبلغ سفارش همکار: ':'مبلغ کل سفارش: ')+money(quote.amount),

@@ -160,7 +160,9 @@ function check_pending_renewal(string $name, ?string $pid = null): void {
 function finish_renewal(array $job, string $actor): void {
     $pid = valid_panel_id($job['panel_id'] ?? null);
     $p = db(); $p->beginTransaction();
-    $p->prepare("UPDATE renew_jobs SET state='done',reason='' WHERE id=?")->execute([$job['id']]);
+    $finish=$p->prepare("UPDATE renew_jobs SET state='done',reason='' WHERE id=? AND state IN ('prepared','updated','review')");
+    $finish->execute([$job['id']]);
+    if (!$finish->rowCount()) { $p->rollBack(); return; }
     $rid = (int)$job['reseller_id']; $gb = ($job['target_limit'] ?? 0) / 1073741824;
     if ($job['target_limit'] !== null) {
         $p->prepare('UPDATE accounts SET gb=?, is_trial=0 WHERE panel_id=? AND username=?')->execute([$gb,$pid,$job['username']]);
@@ -168,6 +170,10 @@ function finish_renewal(array $job, string $actor): void {
     }
     $type = (int)$job['days'] > 0 ? 'renew' : 'replace_volume';
     add_event($rid,$job['username'],$type,(float)$gb,(int)$job['days'],(int)$job['amount'],$pid);
+    if (!empty($job['customer_invoice'])) {
+        $invoice=json_decode($job['customer_invoice'],true,512,JSON_THROW_ON_ERROR);
+        record_customer_invoice($pid,$invoice['remote_id'],$job['username'],$rid,$invoice['sale'],'renew','renew:'.$job['id']);
+    }
     $p->commit();
 
     invalidate_users_cache($pid);
@@ -221,10 +227,12 @@ function renew_account(array $m, array $in, string $actor): array {
     $target=scoped_user_path($m,$name,$pid);
     audit_start($actor,$rid,'user_renew',$name,audit_state($cur),
         ['data_limit'=>$limit??($cur['data_limit']??null),'expire'=>$expire??($cur['expire']??null),'used_traffic'=>$limit===null?($cur['used_traffic']??null):0],$pid,$amount);
+    $sale=customer_sale_input($in);
+    $invoice=$sale?json_encode(['remote_id'=>(int)$cur['id'],'sale'=>$sale],JSON_THROW_ON_ERROR):'';
     $job = ['id'=>$id,'reseller_id'=>$rid,'actor'=>$actor,'username'=>$name,'ts'=>time(),
         'target_limit'=>$limit,'target_expire'=>$expire,'days'=>$days,
-        'amount'=>$amount,'debit'=>$debit,'state'=>'prepared','panel_id'=>$pid];
-    $q = db()->prepare('INSERT INTO renew_jobs(id,reseller_id,actor,username,ts,target_limit,target_expire,days,amount,debit,state,panel_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)');
+        'amount'=>$amount,'debit'=>$debit,'state'=>'prepared','panel_id'=>$pid,'customer_invoice'=>$invoice];
+    $q = db()->prepare('INSERT INTO renew_jobs(id,reseller_id,actor,username,ts,target_limit,target_expire,days,amount,debit,state,panel_id,customer_invoice) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)');
     $q->execute(array_values($job));
     $body = [];
     if ($limit !== null) $body['data_limit'] = $limit;

@@ -230,6 +230,9 @@ switch ($act) {
                 $local=owned_rows((int)$job['reseller_id'],$pid)[acct_key($pid,$job['username'])]??null;
                 if (!$local || !account_identity_matches($local,$cur)) fail('شناسهٔ حساب برای ثبت تمدید تأیید نشد.',409);
             }
+            if (!empty($job['customer_invoice']) && (int)($cur['id']??0)!==json_decode($job['customer_invoice'],true)['remote_id']) {
+                fail('شناسهٔ حساب برای ثبت پرداخت مشتری تغییر کرده است.',409);
+            }
             if ($job['target_limit'] !== null && (int)($cur['data_limit'] ?? 0) !== (int)$job['target_limit']) fail('حجم فعلی پنل مادر با تمدید مطابقت ندارد.',409);
             if ($job['target_expire'] !== null && exp_ts($cur['expire'] ?? null) !== (int)$job['target_expire']) fail('انقضای پنل مادر با تمدید مطابقت ندارد.',409);
             finish_renewal($job,$A);

@@ -91,15 +91,15 @@ function db(): PDO {
     try { $pdo->setAttribute(PDO::ATTR_EMULATE_PREPARES, false); } catch (Throwable) {}
     $pdo->exec('PRAGMA busy_timeout=8000');
     $pdo->exec('PRAGMA synchronous=NORMAL');
-    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() === 15) return $pdo;
+    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() === 16) return $pdo;
     $schemaLock = @fopen("$dir/schema.lock", 'c');
     $locked = $schemaLock && function_exists('flock') ? @flock($schemaLock, LOCK_EX) : false;
-    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() === 15) {
+    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() === 16) {
         if ($locked) @flock($schemaLock, LOCK_UN);
         if ($schemaLock) @fclose($schemaLock);
         return $pdo;
     }
-    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn()>=11 && (int)$pdo->query('PRAGMA user_version')->fetchColumn()<15) {
+    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn()>=11 && (int)$pdo->query('PRAGMA user_version')->fetchColumn()<16) {
         $prior=backup_dir().'/pre-upgrade-'.gmdate('Y-m-d-His').'-'.bin2hex(random_bytes(4)).'.sqlite';
         $pdo->exec('VACUUM INTO '.$pdo->quote($prior));
         $check=new PDO('sqlite:'.$prior);
@@ -153,6 +153,16 @@ function db(): PDO {
         PRIMARY KEY(panel_id,remote_id))");
     $pdo->exec("CREATE INDEX IF NOT EXISTS customer_sales_seller ON customer_sales(seller_id,panel_id)");
 
+    $pdo->exec("CREATE TABLE IF NOT EXISTS customer_invoices(
+        id INTEGER PRIMARY KEY, panel_id TEXT NOT NULL, remote_id INTEGER NOT NULL,
+        username TEXT NOT NULL, seller_id INTEGER NOT NULL, price INTEGER NOT NULL CHECK(price>=0),
+        paid INTEGER NOT NULL CHECK(paid IN (0,1)), created INTEGER NOT NULL, updated INTEGER NOT NULL,
+        kind TEXT NOT NULL, request_id TEXT UNIQUE)");
+    $pdo->exec("CREATE INDEX IF NOT EXISTS invoice_account ON customer_invoices(panel_id,remote_id,seller_id)");
+    $pdo->exec("INSERT OR IGNORE INTO customer_invoices(panel_id,remote_id,username,seller_id,price,paid,created,updated,kind,request_id)
+        SELECT panel_id,remote_id,username,seller_id,price,paid,created,updated,'legacy','legacy:'||panel_id||':'||remote_id FROM customer_sales");
+    col_add($pdo,'renew_jobs','customer_invoice',"TEXT NOT NULL DEFAULT ''");
+
     // Multi-panel v6 migration (preserves 100% of existing v5 rows on default panel)
     if (!col_exists($pdo, 'accounts', 'panel_id')) {
         $pdo->exec("CREATE TABLE accounts_v6(
@@ -203,7 +213,7 @@ function db(): PDO {
     col_add($pdo,'control_audit','checked_at','INTEGER NOT NULL DEFAULT 0');
     $pdo->exec('CREATE INDEX IF NOT EXISTS audit_target ON control_audit(panel_id,target,id)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS events_audit ON events(audit_id,reseller_id)');
-    $pdo->exec('PRAGMA user_version=15');
+    $pdo->exec('PRAGMA user_version=16');
     $pdo->exec('COMMIT');
     $GLOBALS['IN_DB_INIT'] = false;
     if ($locked) @flock($schemaLock, LOCK_UN);
@@ -1186,14 +1196,17 @@ if (isset($_GET['api'])) {
         $sale=customer_sale_input($in);
         if (!$sale) fail('مبلغ و وضعیت پرداخت را وارد کنید.');
         $seller=$m['role']==='owner'?acct_rid($name,$pid):(int)$m['id'];
+        $invoiceId=valid_int($in['invoice_id']??0,0,PHP_INT_MAX,'شماره خرید');
         $existing=customer_sale_for($m,$pid,$id);
         if ($existing && $existing['username']!==$name) fail('نام حساب با فروش ثبت‌شده مطابقت ندارد.',409);
-        if ($existing) $seller=$existing['seller_id'];
-        $q=db()->prepare("INSERT INTO customer_sales(panel_id,remote_id,username,seller_id,price,paid,created,updated)
-            VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(panel_id,remote_id) DO UPDATE SET price=excluded.price,
-            paid=excluded.paid,updated=excluded.updated WHERE customer_sales.seller_id=excluded.seller_id");
-        $q->execute([$pid,$id,$name,$seller,$sale['price'],$sale['paid'],time(),time()]);
-        if (!$q->rowCount()) fail('این فروش متعلق به حساب دیگری است.',403);
+        if ($invoiceId) {
+            $q=db()->prepare('UPDATE customer_invoices SET price=?,paid=?,updated=? WHERE id=? AND panel_id=? AND remote_id=? AND username=? AND (?=1 OR seller_id=?)');
+            $q->execute([$sale['price'],$sale['paid'],time(),$invoiceId,$pid,$id,$name,(int)($m['role']==='owner'),$seller]);
+            if (!$q->rowCount()) fail('خرید مورد نظر پیدا نشد یا دسترسی ندارید.',403);
+        } else {
+            if ($existing) fail('خرید مورد نظر را انتخاب کنید.',409);
+            record_customer_invoice($pid,$id,$name,$seller,$sale,'manual');
+        }
         logAct($A,'ثبت وضعیت پرداخت مشتری',"$pid · $name · ".$sale['price'].' · '.($sale['paid']?'پرداخت شده':'پرداخت نشده'));
         ok(['customer_sale'=>customer_sale_for($m,$pid,$id)]);
     }
@@ -1250,7 +1263,10 @@ if (isset($_GET['api'])) {
             }
             $item = norm_user($u,$own,$pid) + ($contacts[$k] ?? ['customer_name'=>'','customer_phone'=>'','customer_telegram'=>'']);
             $sale=$sales[acct_key($pid,(string)($u['id']??0))]??null;
-            if ($sale && $sale['username']===$u['username']) $item['customer_sale']=$sale;
+            if ($sale && $sale['username']===$u['username']) {
+                unset($sale['invoices']);
+                $item['customer_sale']=$sale;
+            }
             $item['is_trial'] = !empty($trialKeys[$k]);
             if ($isOwner) $item['assignment_status']=$identity;
             $rows[]=$item;
@@ -1378,8 +1394,7 @@ if (isset($_GET['api'])) {
             volume_record($rid, -$debit, 'ساخت ' . $name);
         }
         if ($sale) {
-            db()->prepare('INSERT INTO customer_sales(panel_id,remote_id,username,seller_id,price,paid,created,updated) VALUES(?,?,?,?,?,?,?,?)')
-                ->execute([$pid,(int)$d['id'],$name,$rid,$sale['price'],$sale['paid'],time(),time()]);
+            record_customer_invoice($pid,(int)$d['id'],$name,$rid,$sale,'create');
         }
         if ($rid || $sale) db()->commit();
         $pTitle = panel_cfg($pid)['name'];
@@ -1513,6 +1528,17 @@ if (isset($_GET['api'])) {
         if (isset($body['expire']) && exp_ts($cur['expire']??null)>exp_ts($body['expire']) && empty($in['confirm_shorter'])) {
             fail('تاریخ جدید اعتبار را کوتاه می‌کند. ابتدا تغییر را تأیید کنید.',409);
         }
+        $customerSale=customer_sale_input($in);
+        if ($customerSale && $addGb<=0) fail('پرداخت مشتری فقط برای افزایش حجم قابل ثبت است.');
+        if ($customerSale) {
+            require_permission($m,'finance');
+            if (empty($cur['id'])) fail('شناسهٔ اکانت برای ثبت پرداخت دریافت نشد.',409);
+            $requestId=$in['request_id']??'';
+            if (!is_string($requestId)||!preg_match('/^[a-f0-9]{32}$/D',$requestId)) fail('شناسهٔ درخواست نامعتبر است.');
+            $q=db()->prepare('SELECT 1 FROM customer_invoices WHERE request_id=?');
+            $q->execute(['topup:'.$requestId]);
+            if ($q->fetchColumn()) fail('این افزایش حجم قبلاً ثبت شده است.',409);
+        }
         $debit = volume_debit($r,gb2b($addGb));
         if ($addGb>0||$addDays>0) {
             if (!$owner && isset($in['status'])) fail('تغییر وضعیت را جدا از فروش ثبت کن.');
@@ -1538,6 +1564,7 @@ if (isset($_GET['api'])) {
             db()->prepare('UPDATE accounts SET gb=? WHERE panel_id=? AND username=?')->execute([$allocated, $pid, $name]);
         }
         foreach ($evs as $e) add_event($rid, $name, $e[0], $e[1], $e[2], $e[3], $pid);
+        if ($customerSale) record_customer_invoice($pid,(int)$cur['id'],$name,$rid,$customerSale,'topup','topup:'.$requestId);
         volume_record($rid,-$debit,'افزایش حجم ' . $name);
         if (isset($retry)) db()->prepare('UPDATE control_audit SET checked_at=? WHERE id=?')->execute([time(),$retry['audit_id']]);
         db()->commit();
